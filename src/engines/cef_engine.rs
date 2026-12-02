@@ -700,6 +700,14 @@ wrap_app! {
             // to read its landing page, for a notification a webview never
             // shows. Pages can still ask for USB through `navigator.usb`.
             disable_features(cmd, &["WebUsbDeviceDetection"]);
+            // Chromium's own services call Google on their own: the component
+            // updater, Safe Browsing lists, network time, domain reliability
+            // reports, translate, preconnects to the search engine, AI Mode
+            // eligibility. A webview makes only its pages' requests.
+            for switch in QUIET_SWITCHES {
+                cmd.append_switch(Some(&CefString::from(*switch)));
+            }
+            disable_features(cmd, QUIET_FEATURES);
             cmd.append_switch(Some(&CefString::from("enable-accelerated-2d-canvas")));
             cmd.append_switch_with_value(
                 Some(&CefString::from("enable-features")),
@@ -710,6 +718,35 @@ wrap_app! {
         }
     }
 }
+
+/// Switches that stop the browser process's background requests.
+const QUIET_SWITCHES: &[&str] = &[
+    "disable-background-networking",
+    "disable-component-update",
+    "disable-domain-reliability",
+    "disable-sync",
+    "disable-client-side-phishing-detection",
+    "safebrowsing-disable-auto-update",
+    "metrics-recording-only",
+    "no-pings",
+];
+
+/// Features whose requests `QUIET_SWITCHES` leave on.
+const QUIET_FEATURES: &[&str] = &[
+    "Translate",
+    "OptimizationHints",
+    "OptimizationHintsFetching",
+    "OptimizationGuideModelDownloading",
+    "MediaRouter",
+    "DialMediaRouteProvider",
+    "CertificateTransparencyComponentUpdater",
+    "AutofillServerCommunication",
+    "NetworkTimeServiceQuerying",
+    "PreconnectToSearch",
+    "AimEnabled",
+    "AimServerEligibilityEnabled",
+    "AimServerRequestOnStartupEnabled",
+];
 
 /// Adds `features` to Chromium's `disable-features` switch. Merged rather than
 /// replaced: CEF has already put its own entries there, and clobbering them
@@ -2990,6 +3027,16 @@ mod feature_list_tests {
     fn starts_a_list_and_adds_each_feature_once() {
         assert_eq!(merge_feature_list("", &["A"]), "A");
         assert_eq!(merge_feature_list("A", &["A", "B"]), "A,B");
+    }
+
+    #[test]
+    fn quiet_switches_are_bare_names() {
+        // `append_switch` adds the dashes, and a value would need its own call.
+        for switch in super::QUIET_SWITCHES {
+            assert!(!switch.starts_with('-') && !switch.contains('='), "{switch}");
+        }
+        let features = merge_feature_list("", super::QUIET_FEATURES);
+        assert_eq!(features.split(',').count(), super::QUIET_FEATURES.len());
     }
 }
 
