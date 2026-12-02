@@ -3033,7 +3033,10 @@ mod feature_list_tests {
     fn quiet_switches_are_bare_names() {
         // `append_switch` adds the dashes, and a value would need its own call.
         for switch in super::QUIET_SWITCHES {
-            assert!(!switch.starts_with('-') && !switch.contains('='), "{switch}");
+            assert!(
+                !switch.starts_with('-') && !switch.contains('='),
+                "{switch}"
+            );
         }
         let features = merge_feature_list("", super::QUIET_FEATURES);
         assert_eq!(features.split(',').count(), super::QUIET_FEATURES.len());
