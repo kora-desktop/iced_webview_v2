@@ -185,6 +185,13 @@ fn without_fragment(url: &str) -> &str {
     url.split_once('#').map_or(url, |(document, _)| document)
 }
 
+/// `url` up to its query, which is what a log may show of it: a sign-in's
+/// redirect carries its authorization code there.
+fn without_query(url: &str) -> &str {
+    let document = without_fragment(url);
+    document.split_once('?').map_or(document, |(path, _)| path)
+}
+
 /// Shared mutable state populated by CEF handler callbacks and drained
 /// each `update()` tick.
 struct SharedState {
@@ -1129,7 +1136,10 @@ wrap_life_span_handler! {
             // twice.
             match browser.and_then(|b| b.main_frame()) {
                 Some(frame) => {
-                    log::debug!("iced_webview: popup navigated in place: {url}");
+                    log::debug!(
+                        "iced_webview: popup navigated in place: {}",
+                        without_query(&url.to_string())
+                    );
                     frame.load_url(Some(url));
                 }
                 // No frame to navigate — fall back to handing it to the host
@@ -1234,7 +1244,7 @@ wrap_load_handler! {
             }
             log::warn!(
                 "iced_webview: load failed ({error_code:?}) for {}: {text}",
-                url.chars().take(160).collect::<String>()
+                without_query(&url).chars().take(160).collect::<String>()
             );
 
             // Never cover a failed error page with another: that is a loop by
@@ -3076,6 +3086,27 @@ mod angle_backend_tests {
             None
         );
         assert_eq!(AngleBackend::wanted(false, None), None);
+    }
+}
+
+#[cfg(test)]
+mod logged_url_tests {
+    use super::without_query;
+
+    #[test]
+    fn a_logged_address_leaves_out_what_follows_the_path() {
+        assert_eq!(
+            without_query("https://localhost/launcher/authorized?code=secret#top"),
+            "https://localhost/launcher/authorized"
+        );
+        assert_eq!(
+            without_query("https://example.com/a#b?c"),
+            "https://example.com/a"
+        );
+        assert_eq!(
+            without_query("https://example.com/a"),
+            "https://example.com/a"
+        );
     }
 }
 
