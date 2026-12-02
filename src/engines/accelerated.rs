@@ -66,30 +66,89 @@ fn next_generation() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Whether any GPU on this machine can import browser frames.
+/// PCI vendor id of NVIDIA's GPUs.
+const NVIDIA_VENDOR_ID: u32 = 0x10de;
+
+/// The name NVIDIA's own Vulkan driver reports, as opposed to Mesa's for the
+/// same hardware.
+const NVIDIA_DRIVER_NAME: &str = "NVIDIA";
+
+/// What the GPUs on this machine mean for how the browser draws and hands over
+/// its frames.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GpuSurvey {
+    /// A GPU here can take browser frames as dmabufs.
+    pub shares_frames: bool,
+    /// A GPU here runs NVIDIA's own driver.
+    pub nvidia_driver: bool,
+}
+
+/// One GPU, as far as [`GpuSurvey`] cares.
+#[derive(Clone, Copy, Debug)]
+struct SurveyedGpu {
+    /// A renderer that runs on the CPU, such as Mesa's llvmpipe.
+    software: bool,
+    imports_dmabuf: bool,
+    nvidia_driver: bool,
+}
+
+impl GpuSurvey {
+    fn of(gpus: &[SurveyedGpu]) -> Self {
+        // A software renderer is on every machine with Mesa and says it
+        // imports dmabufs; it is not what the browser or the compositor draw
+        // with, so it says nothing about either.
+        let gpus = gpus.iter().filter(|gpu| !gpu.software);
+        Self {
+            // NVIDIA's driver imports a dmabuf but will not let Chromium draw
+            // into one: every frame fails with "Unable to initialize
+            // SkSurface" and the view stays empty, whichever backend ANGLE
+            // uses. Its frames have to come the CPU way.
+            shares_frames: gpus
+                .clone()
+                .any(|gpu| gpu.imports_dmabuf && !gpu.nvidia_driver),
+            nvidia_driver: gpus.clone().any(|gpu| gpu.nvidia_driver),
+        }
+    }
+}
+
+/// Look at the GPUs on this machine.
 ///
 /// Asked before the first browser is created, because that is when the choice
 /// gets baked in — see `accelerated_paint_enabled` in the CEF engine. Costs one
 /// adapter enumeration, run once on its own thread in the host process; helper
 /// processes are handed the answer.
 ///
-/// Note this is necessary rather than sufficient: it establishes that the
-/// driver can import dmabufs at all, not that every buffer the browser produces
-/// will import. In particular the wgpu revision pinned here reports this
-/// feature without also requiring `VK_EXT_image_drm_format_modifier`, which the
-/// import actually depends on.
-pub fn can_import_dmabuf() -> bool {
+/// Note `shares_frames` is necessary rather than sufficient: it establishes
+/// that the driver can import dmabufs at all, not that every buffer the browser
+/// produces will import. In particular the wgpu revision pinned here reports
+/// this feature without also requiring `VK_EXT_image_drm_format_modifier`,
+/// which the import actually depends on.
+pub fn survey_gpus() -> GpuSurvey {
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
         backends: wgpu::Backends::VULKAN,
         ..Default::default()
     });
-    block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN))
+    let gpus: Vec<SurveyedGpu> = block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN))
         .iter()
-        .any(|adapter| {
-            adapter
-                .features()
-                .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF)
+        .map(|adapter| {
+            let info = adapter.get_info();
+            let gpu = SurveyedGpu {
+                software: info.device_type == wgpu::DeviceType::Cpu,
+                imports_dmabuf: adapter
+                    .features()
+                    .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF),
+                nvidia_driver: info.vendor == NVIDIA_VENDOR_ID && info.driver == NVIDIA_DRIVER_NAME,
+            };
+            log::debug!(
+                "iced_webview: GPU {} (driver {} {}): {gpu:?}",
+                info.name,
+                info.driver,
+                info.driver_info
+            );
+            gpu
         })
+        .collect();
+    GpuSurvey::of(&gpus)
 }
 
 /// Drives one of wgpu's native futures to completion.
@@ -672,4 +731,63 @@ unsafe fn import_dmabuf(
             },
         )
     })
+}
+
+#[cfg(test)]
+mod gpu_survey_tests {
+    use super::{GpuSurvey, SurveyedGpu};
+
+    const MESA: SurveyedGpu = SurveyedGpu {
+        software: false,
+        imports_dmabuf: true,
+        nvidia_driver: false,
+    };
+    const LLVMPIPE: SurveyedGpu = SurveyedGpu {
+        software: true,
+        imports_dmabuf: true,
+        nvidia_driver: false,
+    };
+    const NVIDIA: SurveyedGpu = SurveyedGpu {
+        software: false,
+        imports_dmabuf: true,
+        nvidia_driver: true,
+    };
+
+    #[test]
+    fn a_gpu_that_imports_dmabufs_shares_frames() {
+        let survey = GpuSurvey::of(&[MESA]);
+        assert!(survey.shares_frames);
+        assert!(!survey.nvidia_driver);
+    }
+
+    #[test]
+    fn nvidias_driver_does_not_share_frames_though_it_imports_them() {
+        let survey = GpuSurvey::of(&[NVIDIA]);
+        assert!(!survey.shares_frames);
+        assert!(survey.nvidia_driver);
+    }
+
+    #[test]
+    fn another_gpu_beside_nvidias_still_shares_frames() {
+        let survey = GpuSurvey::of(&[NVIDIA, MESA]);
+        assert!(survey.shares_frames);
+        assert!(survey.nvidia_driver);
+    }
+
+    #[test]
+    fn a_software_renderer_beside_nvidias_driver_shares_nothing() {
+        let survey = GpuSurvey::of(&[LLVMPIPE, NVIDIA]);
+        assert!(!survey.shares_frames);
+        assert!(survey.nvidia_driver);
+    }
+
+    #[test]
+    fn a_software_renderer_alone_shares_nothing() {
+        assert_eq!(GpuSurvey::of(&[LLVMPIPE]), GpuSurvey::default());
+    }
+
+    #[test]
+    fn no_gpu_shares_nothing() {
+        assert_eq!(GpuSurvey::of(&[]), GpuSurvey::default());
+    }
 }
