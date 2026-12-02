@@ -14,6 +14,8 @@ fn main() {
     if iced_webview::cef_subprocess_check() {
         return;
     }
+    // Which path the engine took and why is logged, not printed.
+    env_logger::init();
 
     let mut engine = Cef::default();
     let id = engine.new_view(
