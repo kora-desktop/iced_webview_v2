@@ -708,6 +708,10 @@ wrap_app! {
                 cmd.append_switch(Some(&CefString::from(*switch)));
             }
             disable_features(cmd, QUIET_FEATURES);
+            cmd.append_switch_with_value(
+                Some(&CefString::from("gaia-url")),
+                Some(&CefString::from(UNREACHABLE_GAIA_URL)),
+            );
             cmd.append_switch(Some(&CefString::from("enable-accelerated-2d-canvas")));
             cmd.append_switch_with_value(
                 Some(&CefString::from("enable-features")),
@@ -730,6 +734,14 @@ const QUIET_SWITCHES: &[&str] = &[
     "metrics-recording-only",
     "no-pings",
 ];
+
+/// Where Chromium's Google account service sends its requests. At startup it
+/// asks `accounts.google.com/ListAccounts` which Google accounts are signed in,
+/// and CEF 145 has no switch or pref that stops it (CEF 157 skips it when
+/// sign-in is off, chromiumembedded/cef#4276). Port 9 is on Chromium's
+/// restricted list, so the request fails before a socket opens. Pages that
+/// open `accounts.google.com` themselves are not affected.
+const UNREACHABLE_GAIA_URL: &str = "https://127.0.0.1:9/";
 
 /// Features whose requests `QUIET_SWITCHES` leave on.
 const QUIET_FEATURES: &[&str] = &[
