@@ -9,7 +9,7 @@ use iced::mouse::{self, Interaction};
 use iced::{Point, Size};
 use rand::Rng;
 
-use super::accelerated::{AcceleratedSurface, DmabufFrame};
+use super::accelerated::{AcceleratedSurface, DmabufFrame, GpuSurvey};
 use super::{ConsoleMessage, Engine, PageType, PixelFormat, ViewId};
 use crate::engines::EvalResult;
 use crate::ImageInfo;
@@ -63,12 +63,15 @@ fn decide_accelerated_paint() -> (bool, &'static str) {
     if let Some(decided) = forced_or_unavailable() {
         return decided;
     }
-    match dmabuf_probe_result(DMABUF_PROBE_WAIT) {
-        Some(true) => (
+    match gpu_survey(GPU_SURVEY_WAIT) {
+        Some(survey) if survey.shares_frames => (
             true,
             "Wayland session with a GPU that can import browser frames",
         ),
-        Some(false) => (false, "no GPU here can import browser frames"),
+        Some(survey) if survey.nvidia_driver => {
+            (false, "NVIDIA's driver cannot share browser frames")
+        }
+        Some(_) => (false, "no GPU here can import browser frames"),
         None => (false, "the GPU probe did not answer in time"),
     }
 }
@@ -95,40 +98,81 @@ fn forced_or_unavailable() -> Option<(bool, &'static str)> {
     None
 }
 
+/// How ANGLE, which Chromium draws everything through, reaches the GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AngleBackend {
+    /// The GPU's OpenGL, over EGL.
+    GlEgl,
+    Vulkan,
+}
+
+impl AngleBackend {
+    /// The Chromium switch that picks the backend.
+    const SWITCH: &str = "use-angle";
+
+    /// The value [`Self::SWITCH`] takes for this backend.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::GlEgl => "gl-egl",
+            Self::Vulkan => "vulkan",
+        }
+    }
+
+    /// The backend to ask Chromium for, or `None` to leave it its own choice.
+    ///
+    /// `survey` is what the GPU probe found, when frames come the CPU way.
+    fn wanted(accelerated: bool, survey: Option<GpuSurvey>) -> Option<Self> {
+        if accelerated {
+            // ANGLE must go through EGL for the dmabuf export to work. The
+            // fallback path uses X11 pixmaps, which only Mesa implements —
+            // CEF makes the same choice for its own shared-texture sample.
+            return Some(Self::GlEgl);
+        }
+        // Left alone on the headless platform, ANGLE reaches for GLX, which
+        // NVIDIA's driver refuses under Xwayland (`BadMatch`), and for EGL it
+        // is handed Mesa's software renderer. Either way the page has no
+        // WebGL, and sign-in pages that fingerprint the browser (Epic's)
+        // answer every attempt with a captcha they then reject.
+        survey
+            .is_some_and(|survey| survey.nvidia_driver)
+            .then_some(Self::Vulkan)
+    }
+}
+
 /// How long CEF startup waits for the GPU probe before taking CPU frames.
 ///
 /// Enumerating GPUs can wait on the compositor and Xwayland (Mesa's
 /// device-select layer asks both). The probe starts with the process and is
 /// normally done long before the first view; waiting past this would freeze
 /// the host's window instead.
-const DMABUF_PROBE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+const GPU_SURVEY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-static DMABUF_PROBE: std::sync::LazyLock<(std::sync::Mutex<Option<bool>>, std::sync::Condvar)> =
+static GPU_SURVEY: std::sync::LazyLock<(std::sync::Mutex<Option<GpuSurvey>>, std::sync::Condvar)> =
     std::sync::LazyLock::new(Default::default);
 
-/// Run [`super::accelerated::can_import_dmabuf`] once, off the calling thread.
-fn start_dmabuf_probe() {
+/// Run [`super::accelerated::survey_gpus`] once, off the calling thread.
+fn start_gpu_survey() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
-        let finish = |found: bool| {
-            let (result, done) = &*DMABUF_PROBE;
+        let finish = |found: GpuSurvey| {
+            let (result, done) = &*GPU_SURVEY;
             *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
             done.notify_all();
         };
         let spawned = std::thread::Builder::new()
             .name("webview-gpu".into())
-            .spawn(move || finish(super::accelerated::can_import_dmabuf()));
+            .spawn(move || finish(super::accelerated::survey_gpus()));
         if let Err(e) = spawned {
             log::warn!("iced_webview: probing the GPU inline, no thread for it: {e}");
-            finish(super::accelerated::can_import_dmabuf());
+            finish(super::accelerated::survey_gpus());
         }
     });
 }
 
 /// The probe's answer, waiting up to `wait` for it; `None` if it has not come.
-fn dmabuf_probe_result(wait: std::time::Duration) -> Option<bool> {
-    start_dmabuf_probe();
-    let (result, done) = &*DMABUF_PROBE;
+fn gpu_survey(wait: std::time::Duration) -> Option<GpuSurvey> {
+    start_gpu_survey();
+    let (result, done) = &*GPU_SURVEY;
     let pending = result.lock().unwrap_or_else(|e| e.into_inner());
     let (answer, _) = done
         .wait_timeout_while(pending, wait, |r| r.is_none())
@@ -139,6 +183,13 @@ fn dmabuf_probe_result(wait: std::time::Duration) -> Option<bool> {
 /// `url` up to its `#`, so a document and its anchors compare equal.
 fn without_fragment(url: &str) -> &str {
     url.split_once('#').map_or(url, |(document, _)| document)
+}
+
+/// `url` up to its query, which is what a log may show of it: a sign-in's
+/// redirect carries its authorization code there.
+fn without_query(url: &str) -> &str {
+    let document = without_fragment(url);
+    document.split_once('?').map_or(document, |(path, _)| path)
 }
 
 /// Shared mutable state populated by CEF handler callbacks and drained
@@ -633,18 +684,30 @@ wrap_app! {
                 // us back on the code path headless and x11 already take.
                 // Verified not to affect dmabuf delivery.
                 disable_features(cmd, &["WaylandFractionalScaleV1"]);
-                // ANGLE must go through EGL for the dmabuf export to work. The
-                // fallback path uses X11 pixmaps, which only Mesa implements —
-                // CEF makes the same choice for its own shared-texture sample.
-                cmd.append_switch_with_value(
-                    Some(&CefString::from("use-angle")),
-                    Some(&CefString::from("gl-egl")),
-                );
             } else {
                 cmd.append_switch_with_value(
                     Some(&CefString::from("ozone-platform")),
                     Some(&CefString::from("headless")),
                 );
+            }
+
+            // A backend the host asked for on its own command line stands,
+            // and so does the one a helper inherits from the browser.
+            let use_angle = CefString::from(AngleBackend::SWITCH);
+            if cmd.has_switch(Some(&use_angle)) == 0 {
+                // Only the browser looks at the GPUs; see `PAINT_SWITCH`.
+                let survey = (is_browser_process && !accelerated_paint_enabled())
+                    .then(|| gpu_survey(GPU_SURVEY_WAIT))
+                    .flatten();
+                if let Some(backend) = AngleBackend::wanted(accelerated_paint_enabled(), survey) {
+                    if is_browser_process {
+                        log::info!("iced_webview: ANGLE draws through {}", backend.as_str());
+                    }
+                    cmd.append_switch_with_value(
+                        Some(&use_angle),
+                        Some(&CefString::from(backend.as_str())),
+                    );
+                }
             }
 
             // Headless ozone still reaches the GPU through EGL surfaceless, so
@@ -1073,7 +1136,10 @@ wrap_life_span_handler! {
             // twice.
             match browser.and_then(|b| b.main_frame()) {
                 Some(frame) => {
-                    log::debug!("iced_webview: popup navigated in place: {url}");
+                    log::debug!(
+                        "iced_webview: popup navigated in place: {}",
+                        without_query(&url.to_string())
+                    );
                     frame.load_url(Some(url));
                 }
                 // No frame to navigate — fall back to handing it to the host
@@ -1178,7 +1244,7 @@ wrap_load_handler! {
             }
             log::warn!(
                 "iced_webview: load failed ({error_code:?}) for {}: {text}",
-                url.chars().take(160).collect::<String>()
+                without_query(&url).chars().take(160).collect::<String>()
             );
 
             // Never cover a failed error page with another: that is a loop by
@@ -1726,9 +1792,7 @@ pub fn cef_subprocess_check() -> bool {
     // without calling execute_process(), which would set up CEF global
     // state that interferes with the later initialize() call.
     if is_browser {
-        if forced_or_unavailable().is_none() {
-            start_dmabuf_probe();
-        }
+        start_gpu_survey();
         return false;
     }
 
@@ -2990,6 +3054,59 @@ mod feature_list_tests {
     fn starts_a_list_and_adds_each_feature_once() {
         assert_eq!(merge_feature_list("", &["A"]), "A");
         assert_eq!(merge_feature_list("A", &["A", "B"]), "A,B");
+    }
+}
+
+#[cfg(test)]
+mod angle_backend_tests {
+    use super::{AngleBackend, GpuSurvey};
+
+    const NVIDIA: GpuSurvey = GpuSurvey {
+        shares_frames: false,
+        nvidia_driver: true,
+    };
+
+    #[test]
+    fn gpu_frames_go_through_egl() {
+        assert_eq!(AngleBackend::wanted(true, None), Some(AngleBackend::GlEgl));
+    }
+
+    #[test]
+    fn cpu_frames_on_nvidias_driver_go_through_vulkan() {
+        assert_eq!(
+            AngleBackend::wanted(false, Some(NVIDIA)),
+            Some(AngleBackend::Vulkan)
+        );
+    }
+
+    #[test]
+    fn cpu_frames_elsewhere_keep_chromiums_choice() {
+        assert_eq!(
+            AngleBackend::wanted(false, Some(GpuSurvey::default())),
+            None
+        );
+        assert_eq!(AngleBackend::wanted(false, None), None);
+    }
+}
+
+#[cfg(test)]
+mod logged_url_tests {
+    use super::without_query;
+
+    #[test]
+    fn a_logged_address_leaves_out_what_follows_the_path() {
+        assert_eq!(
+            without_query("https://localhost/launcher/authorized?code=secret#top"),
+            "https://localhost/launcher/authorized"
+        );
+        assert_eq!(
+            without_query("https://example.com/a#b?c"),
+            "https://example.com/a"
+        );
+        assert_eq!(
+            without_query("https://example.com/a"),
+            "https://example.com/a"
+        );
     }
 }
 
