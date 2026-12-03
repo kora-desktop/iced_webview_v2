@@ -36,6 +36,10 @@ pub mod servo;
 #[cfg(feature = "cef")]
 pub mod accelerated;
 
+/// Which GPU draws the screens, for choosing how CEF hands over frames
+#[cfg(feature = "cef")]
+pub mod display_gpu;
+
 /// CEF file dialog handler (zenity-based native file picker)
 #[cfg(feature = "cef")]
 mod cef_dialog;
