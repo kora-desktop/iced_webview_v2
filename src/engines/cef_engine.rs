@@ -68,6 +68,10 @@ fn decide_accelerated_paint() -> (bool, &'static str) {
             true,
             "Wayland session with a GPU that can import browser frames",
         ),
+        Some(survey) if survey.nvidia_display => (
+            false,
+            "NVIDIA's driver draws the screens and cannot share browser frames",
+        ),
         Some(survey) if survey.nvidia_driver => {
             (false, "NVIDIA's driver cannot share browser frames")
         }
@@ -695,9 +699,15 @@ wrap_app! {
             // and so does the one a helper inherits from the browser.
             let use_angle = CefString::from(AngleBackend::SWITCH);
             if cmd.has_switch(Some(&use_angle)) == 0 {
-                // Only the browser looks at the GPUs; see `PAINT_SWITCH`.
+                // Only the browser looks at the GPUs; see `PAINT_SWITCH`. The
+                // decision above already waited for them unless it was forced.
+                let wait = if forced_or_unavailable().is_some() {
+                    GPU_SURVEY_WAIT
+                } else {
+                    std::time::Duration::ZERO
+                };
                 let survey = (is_browser_process && !accelerated_paint_enabled())
-                    .then(|| gpu_survey(GPU_SURVEY_WAIT))
+                    .then(|| gpu_survey(wait))
                     .flatten();
                 if let Some(backend) = AngleBackend::wanted(accelerated_paint_enabled(), survey) {
                     if is_browser_process {
@@ -3064,6 +3074,7 @@ mod angle_backend_tests {
     const NVIDIA: GpuSurvey = GpuSurvey {
         shares_frames: false,
         nvidia_driver: true,
+        nvidia_display: false,
     };
 
     #[test]

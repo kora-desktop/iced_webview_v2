@@ -40,7 +40,7 @@ blitz = [
 ]
 litehtml = ["dep:litehtml", "dep:reqwest"]
 servo = ["dep:servo", "dep:urlencoding", "dep:rustls", "dep:euclid", "dep:keyboard-types-servo", "dep:dpi", "iced/wgpu"]
-cef = ["dep:cef", "dep:urlencoding", "dep:libc", "iced/wgpu"]
+cef = ["dep:cef", "dep:urlencoding", "dep:libc", "dep:wayland-client", "dep:wayland-protocols", "iced/wgpu"]
 docs_only = []
 
 [dependencies]
@@ -76,6 +76,9 @@ dpi = { version = "0.1", optional = true }
 # CEF engine deps
 cef = { version = "145", default-features = false, optional = true }
 libc = { version = "0.2", optional = true }
+# Asks the compositor which GPU it draws with.
+wayland-client = { version = "0.31", optional = true }
+wayland-protocols = { version = "0.32", features = ["client"], optional = true }
 
 # When both blitz and servo features are resolved, Cargo sees two copies of
 # stylo (crates.io for blitz, git for servo). Patch crates.io to use servo's

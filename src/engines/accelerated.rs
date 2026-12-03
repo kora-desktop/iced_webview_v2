@@ -24,6 +24,8 @@ use std::sync::{Arc, Mutex};
 
 use iced::wgpu;
 
+use super::display_gpu::DisplayDriver;
+
 /// "The layout of this buffer is not described by a modifier."
 ///
 /// Importing one requires letting the driver infer the layout, which the
@@ -81,6 +83,8 @@ pub struct GpuSurvey {
     pub shares_frames: bool,
     /// A GPU here runs NVIDIA's own driver.
     pub nvidia_driver: bool,
+    /// NVIDIA's driver draws the screens, or some of them.
+    pub nvidia_display: bool,
 }
 
 /// One GPU, as far as [`GpuSurvey`] cares.
@@ -107,16 +111,33 @@ impl GpuSurvey {
                 .clone()
                 .any(|gpu| gpu.imports_dmabuf && !gpu.nvidia_driver),
             nvidia_driver: gpus.clone().any(|gpu| gpu.nvidia_driver),
+            nvidia_display: false,
         }
+    }
+
+    /// This survey once it is known which driver draws the screens.
+    ///
+    /// Chromium allocates its frames on the GPU the compositor draws with, so
+    /// a GPU that shares frames is no help when NVIDIA's driver draws the
+    /// screens: a desktop with its monitors on the NVIDIA card has the CPU's
+    /// GPU switched on too. A laptop whose panel is on the CPU's GPU, with
+    /// NVIDIA's for offload, keeps sharing frames.
+    fn shown_on(mut self, display: DisplayDriver) -> Self {
+        if display == DisplayDriver::Nvidia {
+            self.shares_frames = false;
+            self.nvidia_display = true;
+        }
+        self
     }
 }
 
-/// Look at the GPUs on this machine.
+/// Look at the GPUs on this machine and at which of them draws the screens.
 ///
 /// Asked before the first browser is created, because that is when the choice
 /// gets baked in — see `accelerated_paint_enabled` in the CEF engine. Costs one
-/// adapter enumeration, run once on its own thread in the host process; helper
-/// processes are handed the answer.
+/// adapter enumeration, one round trip to the compositor and a look at sysfs,
+/// run once on its own thread in the host process; helper processes are handed
+/// the answer.
 ///
 /// Note `shares_frames` is necessary rather than sufficient: it establishes
 /// that the driver can import dmabufs at all, not that every buffer the browser
@@ -148,7 +169,7 @@ pub fn survey_gpus() -> GpuSurvey {
             gpu
         })
         .collect();
-    GpuSurvey::of(&gpus)
+    GpuSurvey::of(&gpus).shown_on(super::display_gpu::display_driver())
 }
 
 /// Drives one of wgpu's native futures to completion.
@@ -735,6 +756,8 @@ unsafe fn import_dmabuf(
 
 #[cfg(test)]
 mod gpu_survey_tests {
+    use super::super::display_gpu::fake_sysfs::{card_device, FakeSysfs};
+    use super::super::display_gpu::{display_driver_in, DisplayDriver};
     use super::{GpuSurvey, SurveyedGpu};
 
     const MESA: SurveyedGpu = SurveyedGpu {
@@ -789,5 +812,91 @@ mod gpu_survey_tests {
     #[test]
     fn no_gpu_shares_nothing() {
         assert_eq!(GpuSurvey::of(&[]), GpuSurvey::default());
+    }
+
+    /// The survey of `gpus` on the machine `sysfs`, whose compositor reports
+    /// `main_device`.
+    fn survey(gpus: &[SurveyedGpu], sysfs: &FakeSysfs, main_device: Option<u64>) -> GpuSurvey {
+        GpuSurvey::of(gpus).shown_on(display_driver_in(sysfs.path(), main_device))
+    }
+
+    #[test]
+    fn a_laptop_with_its_panel_on_the_igpu_shares_frames() {
+        let sysfs = FakeSysfs::new()
+            .card(0, "i915")
+            .card(1, "nvidia")
+            .connector(0, "eDP-1", true, true)
+            .connector(1, "HDMI-A-1", false, false);
+        let survey = survey(&[NVIDIA, MESA], &sysfs, Some(card_device(0)));
+        assert!(survey.shares_frames);
+        assert!(survey.nvidia_driver);
+        assert!(!survey.nvidia_display);
+    }
+
+    #[test]
+    fn a_desktop_with_its_monitors_on_nvidia_shares_nothing() {
+        let sysfs = FakeSysfs::new()
+            .card(0, "amdgpu")
+            .card(1, "nvidia")
+            .connector(0, "HDMI-A-1", false, true)
+            .connector(1, "DP-1", true, true)
+            .connector(1, "DP-2", true, true);
+        for main_device in [Some(card_device(1)), Some(card_device(0)), None] {
+            let survey = survey(&[MESA, NVIDIA], &sysfs, main_device);
+            assert!(!survey.shares_frames, "main device {main_device:?}");
+            assert!(survey.nvidia_display);
+        }
+    }
+
+    #[test]
+    fn monitors_on_both_gpus_take_the_nvidia_safe_path() {
+        let sysfs = FakeSysfs::new()
+            .card(0, "xe")
+            .card(1, "nvidia")
+            .connector(0, "eDP-1", true, true)
+            .connector(1, "DP-1", true, true);
+        let survey = survey(&[MESA, NVIDIA], &sysfs, Some(card_device(0)));
+        assert!(!survey.shares_frames);
+        assert!(survey.nvidia_display);
+    }
+
+    #[test]
+    fn an_igpu_alone_shares_frames() {
+        let sysfs = FakeSysfs::new()
+            .card(1, "amdgpu")
+            .connector(1, "DP-1", true, true);
+        let survey = survey(&[MESA, LLVMPIPE], &sysfs, Some(card_device(1)));
+        assert_eq!(
+            survey,
+            GpuSurvey {
+                shares_frames: true,
+                nvidia_driver: false,
+                nvidia_display: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_vm_with_only_lavapipe_shares_nothing() {
+        let sysfs = FakeSysfs::new()
+            .card(0, "virtio_gpu")
+            .connector(0, "Virtual-1", true, true);
+        assert_eq!(
+            display_driver_in(sysfs.path(), Some(card_device(0))),
+            DisplayDriver::Other
+        );
+        assert_eq!(
+            survey(&[LLVMPIPE], &sysfs, Some(card_device(0))),
+            GpuSurvey::default()
+        );
+    }
+
+    #[test]
+    fn without_word_of_the_screens_the_gpus_decide() {
+        let sysfs = FakeSysfs::new().card(0, "i915").card(1, "nvidia");
+        assert_eq!(
+            survey(&[NVIDIA, MESA], &sysfs, None),
+            GpuSurvey::of(&[NVIDIA, MESA])
+        );
     }
 }

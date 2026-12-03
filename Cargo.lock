@@ -3720,6 +3720,8 @@ dependencies = [
  "tokio",
  "url",
  "urlencoding",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]
