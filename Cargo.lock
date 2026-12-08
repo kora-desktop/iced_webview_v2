@@ -609,7 +609,16 @@ version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3"
 dependencies = [
- "bit-vec",
+ "bit-vec 0.8.0",
+]
+
+[[package]]
+name = "bit-set"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c"
+dependencies = [
+ "bit-vec 0.10.2",
 ]
 
 [[package]]
@@ -617,6 +626,12 @@ name = "bit-vec"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
+
+[[package]]
+name = "bit-vec"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72503af1e72be411d74ca45cd6b309878fcb35354e252fc2a3a8bda3a97082a0"
 
 [[package]]
 name = "bit_field"
@@ -976,7 +991,7 @@ dependencies = [
  "crossbeam-channel",
  "euclid",
  "fonts_traits",
- "glow",
+ "glow 0.16.0",
  "kurbo 0.12.0",
  "malloc_size_of_derive",
  "pixels",
@@ -1234,6 +1249,15 @@ name = "codespan-reporting"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fe6d2e5af09e8c8ad56c969f2157a3d4238cebc7c55f0a517728c38f7b200f81"
+dependencies = [
+ "unicode-width",
+]
+
+[[package]]
+name = "codespan-reporting"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af491d569909a7e4dee0ad7db7f5341fef5c614d5b8ec8cf765732aba3cff681"
 dependencies = [
  "serde",
  "termcolor",
@@ -1563,7 +1587,7 @@ dependencies = [
 [[package]]
 name = "cosmic-text"
 version = "0.18.0"
-source = "git+https://github.com/playtron-os/cosmic-text.git?rev=0796c0a071fb37cb6489cd9e75b6ecd7be76236c#0796c0a071fb37cb6489cd9e75b6ecd7be76236c"
+source = "git+https://github.com/playtron-os/cosmic-text.git?rev=21f87bbbcf70a0c5a01d910edef8d7b70348bb33#21f87bbbcf70a0c5a01d910edef8d7b70348bb33"
 dependencies = [
  "bitflags 2.13.1",
  "font-types 0.11.3",
@@ -1655,11 +1679,13 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 [[package]]
 name = "cryoglyph"
 version = "0.1.0"
-source = "git+https://github.com/playtron-os/cryoglyph.git?rev=1cad1246648ddac1eca8ca910450f183d4af8341#1cad1246648ddac1eca8ca910450f183d4af8341"
+source = "git+https://github.com/playtron-os/cryoglyph.git?rev=167fd602ff0c42c651623ab9e3dfe8a53c454eaa#167fd602ff0c42c651623ab9e3dfe8a53c454eaa"
 dependencies = [
+ "bincode",
  "cosmic-text 0.18.0",
  "etagere",
  "lru",
+ "naga 31.0.1",
  "rustc-hash 2.1.3",
  "wgpu",
 ]
@@ -2088,7 +2114,7 @@ dependencies = [
 [[package]]
 name = "dpi"
 version = "0.1.1"
-source = "git+https://github.com/playtron-os/winit.git?rev=1fbd6e419696dca7f8743f5f4f17b8583b4a199a#1fbd6e419696dca7f8743f5f4f17b8583b4a199a"
+source = "git+https://github.com/playtron-os/winit.git?rev=8ec593e67f634e44f8edce48443eeac04636c4e4#8ec593e67f634e44f8edce48443eeac04636c4e4"
 
 [[package]]
 name = "dpi"
@@ -2988,6 +3014,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "glow"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "263218b0ba2b0715c3370fb04674f5f8aa331594b521c94ff0a8e4a8472d1386"
+dependencies = [
+ "js-sys",
+ "slotmap",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "glslopt"
 version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3144,6 +3182,7 @@ dependencies = [
  "cfg-if",
  "crunchy",
  "num-traits",
+ "serde",
  "zerocopy",
 ]
 
@@ -3203,6 +3242,11 @@ name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+dependencies = [
+ "foldhash 0.2.0",
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "hashlink"
@@ -3540,7 +3584,7 @@ dependencies = [
 [[package]]
 name = "iced"
 version = "0.15.0-dev"
-source = "git+https://github.com/playtron-os/iced.git#0686cfa7b0a74745e991ff924ecdf277d49af9ab"
+source = "git+https://github.com/playtron-os/iced.git#76d051ba810441c1cfd294504d8abb8c998ed3af"
 dependencies = [
  "iced_core",
  "iced_debug",
@@ -3556,7 +3600,7 @@ dependencies = [
 [[package]]
 name = "iced_core"
 version = "0.15.0-dev"
-source = "git+https://github.com/playtron-os/iced.git#0686cfa7b0a74745e991ff924ecdf277d49af9ab"
+source = "git+https://github.com/playtron-os/iced.git#76d051ba810441c1cfd294504d8abb8c998ed3af"
 dependencies = [
  "bitflags 2.13.1",
  "bytes",
@@ -3573,7 +3617,7 @@ dependencies = [
 [[package]]
 name = "iced_debug"
 version = "0.15.0-dev"
-source = "git+https://github.com/playtron-os/iced.git#0686cfa7b0a74745e991ff924ecdf277d49af9ab"
+source = "git+https://github.com/playtron-os/iced.git#76d051ba810441c1cfd294504d8abb8c998ed3af"
 dependencies = [
  "iced_core",
  "iced_futures",
@@ -3583,7 +3627,7 @@ dependencies = [
 [[package]]
 name = "iced_futures"
 version = "0.15.0-dev"
-source = "git+https://github.com/playtron-os/iced.git#0686cfa7b0a74745e991ff924ecdf277d49af9ab"
+source = "git+https://github.com/playtron-os/iced.git#76d051ba810441c1cfd294504d8abb8c998ed3af"
 dependencies = [
  "futures",
  "iced_core",
@@ -3597,7 +3641,7 @@ dependencies = [
 [[package]]
 name = "iced_graphics"
 version = "0.15.0-dev"
-source = "git+https://github.com/playtron-os/iced.git#0686cfa7b0a74745e991ff924ecdf277d49af9ab"
+source = "git+https://github.com/playtron-os/iced.git#76d051ba810441c1cfd294504d8abb8c998ed3af"
 dependencies = [
  "bitflags 2.13.1",
  "bytemuck",
@@ -3618,7 +3662,7 @@ dependencies = [
 [[package]]
 name = "iced_program"
 version = "0.15.0-dev"
-source = "git+https://github.com/playtron-os/iced.git#0686cfa7b0a74745e991ff924ecdf277d49af9ab"
+source = "git+https://github.com/playtron-os/iced.git#76d051ba810441c1cfd294504d8abb8c998ed3af"
 dependencies = [
  "iced_graphics",
  "iced_runtime",
@@ -3627,7 +3671,7 @@ dependencies = [
 [[package]]
 name = "iced_renderer"
 version = "0.15.0-dev"
-source = "git+https://github.com/playtron-os/iced.git#0686cfa7b0a74745e991ff924ecdf277d49af9ab"
+source = "git+https://github.com/playtron-os/iced.git#76d051ba810441c1cfd294504d8abb8c998ed3af"
 dependencies = [
  "iced_graphics",
  "iced_tiny_skia",
@@ -3639,7 +3683,7 @@ dependencies = [
 [[package]]
 name = "iced_runtime"
 version = "0.15.0-dev"
-source = "git+https://github.com/playtron-os/iced.git#0686cfa7b0a74745e991ff924ecdf277d49af9ab"
+source = "git+https://github.com/playtron-os/iced.git#76d051ba810441c1cfd294504d8abb8c998ed3af"
 dependencies = [
  "bytes",
  "iced_core",
@@ -3652,7 +3696,7 @@ dependencies = [
 [[package]]
 name = "iced_selector"
 version = "0.15.0-dev"
-source = "git+https://github.com/playtron-os/iced.git#0686cfa7b0a74745e991ff924ecdf277d49af9ab"
+source = "git+https://github.com/playtron-os/iced.git#76d051ba810441c1cfd294504d8abb8c998ed3af"
 dependencies = [
  "iced_core",
 ]
@@ -3660,7 +3704,7 @@ dependencies = [
 [[package]]
 name = "iced_test"
 version = "0.15.0-dev"
-source = "git+https://github.com/playtron-os/iced.git#0686cfa7b0a74745e991ff924ecdf277d49af9ab"
+source = "git+https://github.com/playtron-os/iced.git#76d051ba810441c1cfd294504d8abb8c998ed3af"
 dependencies = [
  "iced_futures",
  "iced_program",
@@ -3676,7 +3720,7 @@ dependencies = [
 [[package]]
 name = "iced_tiny_skia"
 version = "0.15.0-dev"
-source = "git+https://github.com/playtron-os/iced.git#0686cfa7b0a74745e991ff924ecdf277d49af9ab"
+source = "git+https://github.com/playtron-os/iced.git#76d051ba810441c1cfd294504d8abb8c998ed3af"
 dependencies = [
  "bytemuck",
  "cosmic-text 0.18.0",
@@ -3727,9 +3771,10 @@ dependencies = [
 [[package]]
 name = "iced_wgpu"
 version = "0.15.0-dev"
-source = "git+https://github.com/playtron-os/iced.git#0686cfa7b0a74745e991ff924ecdf277d49af9ab"
+source = "git+https://github.com/playtron-os/iced.git#76d051ba810441c1cfd294504d8abb8c998ed3af"
 dependencies = [
  "as-raw-xcb-connection",
+ "bincode",
  "bitflags 2.13.1",
  "bytemuck",
  "cryoglyph",
@@ -3739,6 +3784,7 @@ dependencies = [
  "iced_debug",
  "iced_graphics",
  "log",
+ "naga 31.0.1",
  "raw-window-handle",
  "rustc-hash 2.1.3",
  "rustix 0.38.44",
@@ -3756,7 +3802,7 @@ dependencies = [
 [[package]]
 name = "iced_widget"
 version = "0.15.0-dev"
-source = "git+https://github.com/playtron-os/iced.git#0686cfa7b0a74745e991ff924ecdf277d49af9ab"
+source = "git+https://github.com/playtron-os/iced.git#76d051ba810441c1cfd294504d8abb8c998ed3af"
 dependencies = [
  "iced_renderer",
  "log",
@@ -3770,19 +3816,25 @@ dependencies = [
 [[package]]
 name = "iced_winit"
 version = "0.15.0-dev"
-source = "git+https://github.com/playtron-os/iced.git#0686cfa7b0a74745e991ff924ecdf277d49af9ab"
+source = "git+https://github.com/playtron-os/iced.git#76d051ba810441c1cfd294504d8abb8c998ed3af"
 dependencies = [
  "arboard",
  "iced_debug",
  "iced_program",
  "iced_runtime",
+ "image",
+ "jni 0.21.1",
  "log",
+ "ndk-context",
+ "objc2 0.5.2",
+ "objc2-foundation 0.2.2",
  "rustc-hash 2.1.3",
  "thiserror 2.0.19",
  "tracing",
  "wasm-bindgen-futures",
  "web-sys",
  "winit",
+ "wl-clipboard-rs",
 ]
 
 [[package]]
@@ -4417,6 +4469,8 @@ checksum = "d466e9454f08e4a911e14806c24e16fba1b4c121d1ea474396f396069cf949d9"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.1",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -4656,9 +4710,9 @@ checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
 
 [[package]]
 name = "js-sys"
-version = "0.3.103"
+version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53b44bfcdb3f8d5837a46dae1ca9660a837176eee74a28b229bc626816589102"
+checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
 dependencies = [
  "cfg-if",
  "futures-util",
@@ -5325,6 +5379,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
+name = "macro_rules_attribute"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3ae8f6d608c795738406608304d30a2dfbdc8e58e44f7ba43236da5208ded3c"
+dependencies = [
+ "macro_rules_attribute-proc_macro",
+ "pastey",
+]
+
+[[package]]
+name = "macro_rules_attribute-proc_macro"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
+
+[[package]]
 name = "malloc_buf"
 version = "0.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5414,21 +5484,6 @@ name = "metal"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00c15a6f673ff72ddcc22394663290f870fb224c1bfce55734a75c414150e605"
-dependencies = [
- "bitflags 2.13.1",
- "block",
- "core-graphics-types 0.2.0",
- "foreign-types",
- "log",
- "objc",
- "paste",
-]
-
-[[package]]
-name = "metal"
-version = "0.33.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7047791b5bc903b8cd963014b355f71dc9864a9a0b727057676c1dcae5cbc15"
 dependencies = [
  "bitflags 2.13.1",
  "block",
@@ -5596,11 +5651,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "916cbc7cb27db60be930a4e2da243cf4bc39569195f22fd8ee419cd31d5b662c"
 dependencies = [
  "arrayvec",
- "bit-set",
+ "bit-set 0.8.0",
  "bitflags 2.13.1",
  "cfg-if",
  "cfg_aliases",
- "codespan-reporting",
+ "codespan-reporting 0.12.0",
  "half",
  "hashbrown 0.15.5",
  "hexf-parse",
@@ -5610,34 +5665,47 @@ dependencies = [
  "num-traits",
  "once_cell",
  "rustc-hash 1.1.0",
- "spirv",
+ "spirv 0.3.0+sdk-1.3.268.0",
  "thiserror 2.0.19",
  "unicode-ident",
 ]
 
 [[package]]
 name = "naga"
-version = "28.0.1"
-source = "git+https://github.com/playtron-os/wgpu.git?rev=1b9a82c33#1b9a82c33f62634cb4cc9f498747769588bc908e"
+version = "31.0.1"
+source = "git+https://github.com/playtron-os/wgpu.git?rev=f02d2f314814708d220428f4e6c33236be1090b9#f02d2f314814708d220428f4e6c33236be1090b9"
 dependencies = [
  "arrayvec",
- "bit-set",
+ "bit-set 0.11.1",
  "bitflags 2.13.1",
  "cfg-if",
  "cfg_aliases",
- "codespan-reporting",
+ "codespan-reporting 0.13.1",
  "half",
- "hashbrown 0.16.1",
- "hexf-parse",
+ "hashbrown 0.17.1",
  "indexmap",
  "libm",
  "log",
+ "naga-types",
  "num-traits",
  "once_cell",
  "rustc-hash 1.1.0",
- "spirv",
+ "serde",
+ "spirv 0.4.0+sdk-1.4.341.0",
  "thiserror 2.0.19",
  "unicode-ident",
+]
+
+[[package]]
+name = "naga-types"
+version = "31.0.1"
+source = "git+https://github.com/playtron-os/wgpu.git?rev=f02d2f314814708d220428f4e6c33236be1090b9#f02d2f314814708d220428f4e6c33236be1090b9"
+dependencies = [
+ "bytemuck",
+ "hashbrown 0.17.1",
+ "indexmap",
+ "rustc-hash 1.1.0",
+ "serde",
 ]
 
 [[package]]
@@ -6224,6 +6292,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a0125f776a10d00af4152d74616409f0d4a2053a6f57fa5b7d6aa2854ac04794"
 dependencies = [
  "bitflags 2.13.1",
+ "block2 0.6.2",
  "objc2 0.6.4",
  "objc2-foundation 0.3.2",
 ]
@@ -6250,7 +6319,9 @@ dependencies = [
  "bitflags 2.13.1",
  "objc2 0.6.4",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
 ]
 
 [[package]]
@@ -6406,7 +6477,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.45.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6529,7 +6600,7 @@ dependencies = [
  "embedder_traits",
  "euclid",
  "gleam",
- "glow",
+ "glow 0.16.0",
  "image",
  "ipc-channel",
  "log",
@@ -6621,6 +6692,12 @@ name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+
+[[package]]
+name = "pastey"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "peek-poke"
@@ -7428,6 +7505,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
+name = "raw-window-metal"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40d213455a5f1dc59214213c7330e074ddf8114c9a42411eb890c767357ce135"
+dependencies = [
+ "objc2 0.6.4",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
+]
+
+[[package]]
 name = "rayon"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7952,7 +8041,7 @@ dependencies = [
  "flate2",
  "fonts",
  "fonts_traits",
- "glow",
+ "glow 0.16.0",
  "headers 0.4.1",
  "hkdf",
  "html5ever 0.38.0",
@@ -8277,9 +8366,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -8766,7 +8855,7 @@ dependencies = [
 [[package]]
 name = "softbuffer"
 version = "0.4.8"
-source = "git+https://github.com/playtron-os/softbuffer.git?rev=32e21d75208525b1bcd57d130e6bf8a8e67aba76#32e21d75208525b1bcd57d130e6bf8a8e67aba76"
+source = "git+https://github.com/playtron-os/softbuffer.git?rev=4274b3ff771e5c79f98d4842beb20a38860e7fe8#4274b3ff771e5c79f98d4842beb20a38860e7fe8"
 dependencies = [
  "as-raw-xcb-connection",
  "bytemuck",
@@ -8810,6 +8899,15 @@ name = "spirv"
 version = "0.3.0+sdk-1.3.268.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eda41003dc44290527a59b13432d4a0379379fa074b70174882adfbdfd917844"
+dependencies = [
+ "bitflags 2.13.1",
+]
+
+[[package]]
+name = "spirv"
+version = "0.4.0+sdk-1.4.341.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9571ea910ebd84c86af4b3ed27f9dbdc6ad06f17c5f96146b2b671e2976744f"
 dependencies = [
  "bitflags 2.13.1",
 ]
@@ -9120,7 +9218,7 @@ dependencies = [
  "euclid",
  "fnv",
  "gl_generator",
- "glow",
+ "glow 0.16.0",
  "libc",
  "log",
  "objc2 0.6.4",
@@ -10304,12 +10402,11 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen"
-version = "0.2.126"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b067c0c11094aef6b7a801c1e34a26affafdf3d051dba08456b868789aaf9a4"
+checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
 dependencies = [
  "cfg-if",
- "once_cell",
  "rustversion",
  "wasm-bindgen-macro",
  "wasm-bindgen-shared",
@@ -10317,19 +10414,20 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-futures"
-version = "0.4.76"
+version = "0.4.80"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c62df1340f32221cb9c54d6a27b030e3dba64361d4a95bed55f9aacb44da291d"
+checksum = "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
 dependencies = [
  "js-sys",
+ "tokio",
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "wasm-bindgen-macro"
-version = "0.2.126"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "167ce5e579f6bcf889c4f7175a8a5a585de84e8ff93976ce393efa5f2837aab1"
+checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
 dependencies = [
  "quote",
  "wasm-bindgen-macro-support",
@@ -10337,22 +10435,22 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro-support"
-version = "0.2.126"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3997c7839262f4ef12cf90b818d6340c18e80f263f1a94bf157d0ec4420380e"
+checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
 dependencies = [
  "bumpalo",
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.2",
  "wasm-bindgen-shared",
 ]
 
 [[package]]
 name = "wasm-bindgen-shared"
-version = "0.2.126"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc1b4cb0cc549fcf58d7dfc081778139b3d283a081644e833e84682ad71cea24"
+checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
 ]
@@ -10432,19 +10530,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "wayland-protocols-plasma"
-version = "0.3.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b6d8cf1eb2c1c31ed1f5643c88a6e53538129d4af80030c8cabd1f9fa884d91"
-dependencies = [
- "bitflags 2.13.1",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols",
- "wayland-scanner",
-]
-
-[[package]]
 name = "wayland-protocols-wlr"
 version = "0.3.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10482,9 +10567,9 @@ dependencies = [
 
 [[package]]
 name = "web-sys"
-version = "0.3.103"
+version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8622dcb61c0bcc9fffa6938bed81210af2da9a7e4a1a834b2e37a59b6dfb6141"
+checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -10546,7 +10631,7 @@ dependencies = [
  "canvas_traits",
  "crossbeam-channel",
  "euclid",
- "glow",
+ "glow 0.16.0",
  "half",
  "itertools 0.14.0",
  "log",
@@ -10687,7 +10772,7 @@ dependencies = [
  "base",
  "crossbeam-channel",
  "euclid",
- "glow",
+ "glow 0.16.0",
  "log",
  "openxr",
  "profile_traits",
@@ -10722,21 +10807,20 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "wgpu"
-version = "28.0.1"
-source = "git+https://github.com/playtron-os/wgpu.git?rev=1b9a82c33#1b9a82c33f62634cb4cc9f498747769588bc908e"
+version = "31.0.1"
+source = "git+https://github.com/playtron-os/wgpu.git?rev=f02d2f314814708d220428f4e6c33236be1090b9#f02d2f314814708d220428f4e6c33236be1090b9"
 dependencies = [
  "arrayvec",
  "bitflags 2.13.1",
  "bytemuck",
  "cfg-if",
  "cfg_aliases",
+ "concurrent-queue",
  "document-features",
- "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
  "js-sys",
  "log",
- "naga 28.0.1",
- "parking_lot",
- "portable-atomic",
+ "naga 31.0.1",
  "profiling",
  "raw-window-handle",
  "smallvec",
@@ -10744,9 +10828,10 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "wgpu-core 28.0.1",
- "wgpu-hal 28.0.1",
- "wgpu-types 28.0.1",
+ "wgpu-core 31.0.1",
+ "wgpu-hal 31.0.1",
+ "wgpu-sync",
+ "wgpu-types 31.0.1",
 ]
 
 [[package]]
@@ -10756,8 +10841,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5f62f1053bd28c2268f42916f31588f81f64796e2ff91b81293515017ca8bd9"
 dependencies = [
  "arrayvec",
- "bit-set",
- "bit-vec",
+ "bit-set 0.8.0",
+ "bit-vec 0.8.0",
  "bitflags 2.13.1",
  "cfg_aliases",
  "document-features",
@@ -10774,40 +10859,43 @@ dependencies = [
  "thiserror 2.0.19",
  "wgpu-core-deps-apple 26.0.0",
  "wgpu-core-deps-emscripten 26.0.0",
- "wgpu-core-deps-windows-linux-android 26.0.0",
+ "wgpu-core-deps-windows-linux-android",
  "wgpu-hal 26.0.6",
  "wgpu-types 26.0.0",
 ]
 
 [[package]]
 name = "wgpu-core"
-version = "28.0.1"
-source = "git+https://github.com/playtron-os/wgpu.git?rev=1b9a82c33#1b9a82c33f62634cb4cc9f498747769588bc908e"
+version = "31.0.1"
+source = "git+https://github.com/playtron-os/wgpu.git?rev=f02d2f314814708d220428f4e6c33236be1090b9#f02d2f314814708d220428f4e6c33236be1090b9"
 dependencies = [
  "arrayvec",
- "bit-set",
- "bit-vec",
+ "bit-set 0.11.1",
+ "bit-vec 0.10.2",
  "bitflags 2.13.1",
  "bytemuck",
  "cfg_aliases",
  "document-features",
- "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
  "indexmap",
  "log",
- "naga 28.0.1",
- "once_cell",
- "parking_lot",
- "portable-atomic",
+ "naga 31.0.1",
+ "naga-types",
+ "num-traits",
  "profiling",
  "raw-window-handle",
  "rustc-hash 1.1.0",
+ "scopeguard",
  "smallvec",
  "thiserror 2.0.19",
- "wgpu-core-deps-apple 28.0.1",
- "wgpu-core-deps-emscripten 28.0.1",
- "wgpu-core-deps-windows-linux-android 28.0.1",
- "wgpu-hal 28.0.1",
- "wgpu-types 28.0.1",
+ "wgpu-core-deps-apple 31.0.1",
+ "wgpu-core-deps-emscripten 31.0.1",
+ "wgpu-core-deps-linux-android-bsd",
+ "wgpu-core-deps-windows",
+ "wgpu-hal 31.0.1",
+ "wgpu-naga-bridge",
+ "wgpu-sync",
+ "wgpu-types 31.0.1",
 ]
 
 [[package]]
@@ -10821,10 +10909,10 @@ dependencies = [
 
 [[package]]
 name = "wgpu-core-deps-apple"
-version = "28.0.1"
-source = "git+https://github.com/playtron-os/wgpu.git?rev=1b9a82c33#1b9a82c33f62634cb4cc9f498747769588bc908e"
+version = "31.0.1"
+source = "git+https://github.com/playtron-os/wgpu.git?rev=f02d2f314814708d220428f4e6c33236be1090b9#f02d2f314814708d220428f4e6c33236be1090b9"
 dependencies = [
- "wgpu-hal 28.0.1",
+ "wgpu-hal 31.0.1",
 ]
 
 [[package]]
@@ -10838,10 +10926,26 @@ dependencies = [
 
 [[package]]
 name = "wgpu-core-deps-emscripten"
-version = "28.0.1"
-source = "git+https://github.com/playtron-os/wgpu.git?rev=1b9a82c33#1b9a82c33f62634cb4cc9f498747769588bc908e"
+version = "31.0.1"
+source = "git+https://github.com/playtron-os/wgpu.git?rev=f02d2f314814708d220428f4e6c33236be1090b9#f02d2f314814708d220428f4e6c33236be1090b9"
 dependencies = [
- "wgpu-hal 28.0.1",
+ "wgpu-hal 31.0.1",
+]
+
+[[package]]
+name = "wgpu-core-deps-linux-android-bsd"
+version = "31.0.1"
+source = "git+https://github.com/playtron-os/wgpu.git?rev=f02d2f314814708d220428f4e6c33236be1090b9#f02d2f314814708d220428f4e6c33236be1090b9"
+dependencies = [
+ "wgpu-hal 31.0.1",
+]
+
+[[package]]
+name = "wgpu-core-deps-windows"
+version = "31.0.1"
+source = "git+https://github.com/playtron-os/wgpu.git?rev=f02d2f314814708d220428f4e6c33236be1090b9#f02d2f314814708d220428f4e6c33236be1090b9"
+dependencies = [
+ "wgpu-hal 31.0.1",
 ]
 
 [[package]]
@@ -10854,14 +10958,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "wgpu-core-deps-windows-linux-android"
-version = "28.0.1"
-source = "git+https://github.com/playtron-os/wgpu.git?rev=1b9a82c33#1b9a82c33f62634cb4cc9f498747769588bc908e"
-dependencies = [
- "wgpu-hal 28.0.1",
-]
-
-[[package]]
 name = "wgpu-hal"
 version = "26.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10870,14 +10966,14 @@ dependencies = [
  "android_system_properties",
  "arrayvec",
  "ash",
- "bit-set",
+ "bit-set 0.8.0",
  "bitflags 2.13.1",
  "block",
  "bytemuck",
  "cfg-if",
  "cfg_aliases",
  "core-graphics-types 0.2.0",
- "glow",
+ "glow 0.16.0",
  "glutin_wgl_sys",
  "gpu-alloc",
  "gpu-allocator 0.27.0",
@@ -10888,7 +10984,7 @@ dependencies = [
  "libc",
  "libloading 0.8.9",
  "log",
- "metal 0.32.0",
+ "metal",
  "naga 26.0.0",
  "ndk-sys",
  "objc",
@@ -10908,49 +11004,77 @@ dependencies = [
 
 [[package]]
 name = "wgpu-hal"
-version = "28.0.1"
-source = "git+https://github.com/playtron-os/wgpu.git?rev=1b9a82c33#1b9a82c33f62634cb4cc9f498747769588bc908e"
+version = "31.0.1"
+source = "git+https://github.com/playtron-os/wgpu.git?rev=f02d2f314814708d220428f4e6c33236be1090b9#f02d2f314814708d220428f4e6c33236be1090b9"
 dependencies = [
  "android_system_properties",
  "arrayvec",
  "ash",
- "bit-set",
+ "bit-set 0.11.1",
  "bitflags 2.13.1",
- "block",
+ "block2 0.6.2",
  "bytemuck",
  "cfg-if",
  "cfg_aliases",
- "core-graphics-types 0.2.0",
- "glow",
+ "glow 0.18.0",
  "glutin_wgl_sys",
  "gpu-allocator 0.28.0",
- "gpu-descriptor",
- "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
  "js-sys",
  "khronos-egl",
  "libc",
  "libloading 0.8.9",
  "log",
- "metal 0.33.0",
- "naga 28.0.1",
+ "naga 31.0.1",
+ "naga-types",
  "ndk-sys",
- "objc",
- "once_cell",
+ "objc2 0.6.4",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
  "ordered-float",
- "parking_lot",
- "portable-atomic",
- "portable-atomic-util",
  "profiling",
  "range-alloc",
  "raw-window-handle",
+ "raw-window-metal",
  "renderdoc-sys",
+ "scopeguard",
  "smallvec",
+ "static_assertions",
  "thiserror 2.0.19",
  "wasm-bindgen",
+ "wayland-sys",
  "web-sys",
- "wgpu-types 28.0.1",
+ "wgpu-naga-bridge",
+ "wgpu-sync",
+ "wgpu-types 31.0.1",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "windows-result 0.4.1",
+]
+
+[[package]]
+name = "wgpu-naga-bridge"
+version = "31.0.1"
+source = "git+https://github.com/playtron-os/wgpu.git?rev=f02d2f314814708d220428f4e6c33236be1090b9#f02d2f314814708d220428f4e6c33236be1090b9"
+dependencies = [
+ "naga 31.0.1",
+ "wgpu-types 31.0.1",
+]
+
+[[package]]
+name = "wgpu-sync"
+version = "31.0.1"
+source = "git+https://github.com/playtron-os/wgpu.git?rev=f02d2f314814708d220428f4e6c33236be1090b9#f02d2f314814708d220428f4e6c33236be1090b9"
+dependencies = [
+ "cfg-if",
+ "lock_api",
+ "once_cell",
+ "parking_lot",
+ "portable-atomic",
+ "portable-atomic-util",
 ]
 
 [[package]]
@@ -10970,13 +11094,17 @@ dependencies = [
 
 [[package]]
 name = "wgpu-types"
-version = "28.0.1"
-source = "git+https://github.com/playtron-os/wgpu.git?rev=1b9a82c33#1b9a82c33f62634cb4cc9f498747769588bc908e"
+version = "31.0.1"
+source = "git+https://github.com/playtron-os/wgpu.git?rev=f02d2f314814708d220428f4e6c33236be1090b9#f02d2f314814708d220428f4e6c33236be1090b9"
 dependencies = [
  "bitflags 2.13.1",
  "bytemuck",
  "js-sys",
  "log",
+ "macro_rules_attribute",
+ "naga-types",
+ "raw-window-handle",
+ "static_assertions",
  "web-sys",
 ]
 
@@ -11508,7 +11636,7 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 [[package]]
 name = "winit"
 version = "0.30.12"
-source = "git+https://github.com/playtron-os/winit.git?rev=1fbd6e419696dca7f8743f5f4f17b8583b4a199a#1fbd6e419696dca7f8743f5f4f17b8583b4a199a"
+source = "git+https://github.com/playtron-os/winit.git?rev=8ec593e67f634e44f8edce48443eeac04636c4e4#8ec593e67f634e44f8edce48443eeac04636c4e4"
 dependencies = [
  "ahash",
  "android-activity",
@@ -11523,6 +11651,7 @@ dependencies = [
  "core-graphics",
  "cursor-icon",
  "dpi 0.1.1",
+ "jni 0.22.4",
  "js-sys",
  "libc",
  "memmap2",
@@ -11547,7 +11676,6 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
- "wayland-protocols-plasma",
  "wayland-scanner",
  "web-sys",
  "web-time",

@@ -243,6 +243,7 @@ fn create_texture(
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     (texture, view)
@@ -383,7 +384,7 @@ impl shader::Pipeline for WebViewPipeline {
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         // Match the texture's sRGB-ness to the iced render target so CEF's sRGB
         // bytes reach the screen unchanged (see `to_wgpu_format`).
-        let target_is_srgb = format.is_srgb();
+        let target_is_srgb = format.has_srgb_suffix();
         let initial_tex_format = if target_is_srgb {
             wgpu::TextureFormat::Rgba8UnormSrgb
         } else {
@@ -453,7 +454,7 @@ impl shader::Pipeline for WebViewPipeline {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("webview_pipeline_layout"),
-            bind_group_layouts: &[&bind_group_layout],
+            bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
 
