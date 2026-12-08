@@ -18,7 +18,7 @@
 //! This module deliberately knows nothing about CEF: the engine translates a
 //! paint callback into a [`DmabufFrame`], and everything here is plain wgpu.
 
-use std::os::fd::{BorrowedFd, IntoRawFd, RawFd};
+use std::os::fd::{BorrowedFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -140,14 +140,12 @@ impl GpuSurvey {
 /// the answer.
 ///
 /// Note `shares_frames` is necessary rather than sufficient: it establishes
-/// that the driver can import dmabufs at all, not that every buffer the browser
-/// produces will import. In particular the wgpu revision pinned here reports
-/// this feature without also requiring `VK_EXT_image_drm_format_modifier`,
-/// which the import actually depends on.
+/// that the driver has the extensions a dmabuf import needs, not that every
+/// buffer the browser produces will import.
 pub fn survey_gpus() -> GpuSurvey {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::VULKAN,
-        ..Default::default()
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
     let gpus: Vec<SurveyedGpu> = block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN))
         .iter()
@@ -155,9 +153,7 @@ pub fn survey_gpus() -> GpuSurvey {
             let info = adapter.get_info();
             let gpu = SurveyedGpu {
                 software: info.device_type == wgpu::DeviceType::Cpu,
-                imports_dmabuf: adapter
-                    .features()
-                    .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF),
+                imports_dmabuf: imports_dmabuf(adapter),
                 nvidia_driver: info.vendor == NVIDIA_VENDOR_ID && info.driver == NVIDIA_DRIVER_NAME,
             };
             log::debug!(
@@ -170,6 +166,23 @@ pub fn survey_gpus() -> GpuSurvey {
         })
         .collect();
     GpuSurvey::of(&gpus).shown_on(super::display_gpu::display_driver())
+}
+
+/// Whether `adapter` has the Vulkan extensions wgpu's dmabuf import needs. wgpu
+/// enables each of them on the device wherever the driver has it.
+fn imports_dmabuf(adapter: &wgpu::Adapter) -> bool {
+    const NEEDED: [&std::ffi::CStr; 3] = [
+        c"VK_KHR_external_memory_fd",
+        c"VK_EXT_external_memory_dma_buf",
+        c"VK_EXT_image_drm_format_modifier",
+    ];
+    // SAFETY: the HAL adapter is only read, and only while the guard lives.
+    unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }.is_some_and(|hal| {
+        let capabilities = hal.physical_device_capabilities();
+        NEEDED
+            .iter()
+            .all(|extension| capabilities.supports_extension(extension))
+    })
 }
 
 /// Drives one of wgpu's native futures to completion.
@@ -203,9 +216,6 @@ pub struct DmabufFrame {
     /// the buffer's origin would take the bars instead of the page.
     pub src_x: u32,
     pub src_y: u32,
-    /// Size of the whole allocation, not of the plane. Zero when unknown, in
-    /// which case Vulkan's own memory requirements are used instead.
-    pub total_size: u64,
     pub modifier: u64,
     /// Dimensions of the whole buffer, which is what gets imported. Larger
     /// than the content while a resize is settling.
@@ -534,7 +544,7 @@ impl AcceleratedSurface {
         // the browser's buffer pool. Hand the import a duplicate so closing it
         // does not close the pool's.
         let dup = match unsafe { BorrowedFd::borrow_raw(frame.fd) }.try_clone_to_owned() {
-            Ok(fd) => fd.into_raw_fd(),
+            Ok(fd) => fd,
             Err(e) => {
                 log::warn!("iced_webview: could not dup dmabuf fd: {e}");
                 return false;
@@ -604,7 +614,10 @@ impl AcceleratedSurface {
                 depth_or_array_layers: 1,
             },
         );
-        let submission = gpu.queue.submit([encoder.finish()]);
+        let Some(submission) = gpu.queue.submit([encoder.finish()]) else {
+            // wgpu has reported why it did not start; this frame takes the CPU path.
+            return false;
+        };
 
         // The imported texture aliases memory the browser is about to reuse,
         // so the copy has to be finished, not merely queued, before we return.
@@ -672,6 +685,7 @@ fn create_target(
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 
@@ -684,7 +698,7 @@ fn create_target(
 /// failure paths below.
 unsafe fn import_dmabuf(
     device: &wgpu::Device,
-    fd: RawFd,
+    fd: OwnedFd,
     frame: &DmabufFrame,
 ) -> Option<wgpu::Texture> {
     use wgpu::hal::api::Vulkan;
@@ -710,18 +724,18 @@ unsafe fn import_dmabuf(
         usage: wgpu::wgt::TextureUses::COPY_SRC,
         memory_flags: wgpu::hal::MemoryFlags::empty(),
         view_formats: Vec::new(),
-    };
-
-    let plane = wgpu::hal::vulkan::DmaBufPlaneInfo {
-        drm_modifier: frame.modifier,
-        stride: frame.stride,
-        offset: frame.offset,
-        total_size: frame.total_size,
+        texture_binding_view_dimension: None,
     };
 
     let hal_texture = unsafe {
         let vk_device = device.as_hal::<Vulkan>()?;
-        match vk_device.texture_from_dmabuf_fd(fd, &hal_desc, &plane) {
+        match vk_device.texture_from_dmabuf_fd(
+            fd,
+            &hal_desc,
+            frame.modifier,
+            frame.stride.into(),
+            frame.offset.into(),
+        ) {
             Ok(texture) => texture,
             Err(e) => {
                 log::warn!(
@@ -749,7 +763,10 @@ unsafe fn import_dmabuf(
                 format: frame.format,
                 usage: wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             },
+            wgpu::TextureUses::UNINITIALIZED,
+            true,
         )
     })
 }

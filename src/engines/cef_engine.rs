@@ -1033,7 +1033,6 @@ wrap_render_handler! {
                 offset: plane.offset as u32,
                 src_x: content.x.max(0) as u32,
                 src_y: content.y.max(0) as u32,
-                total_size: plane.size,
                 modifier: info.modifier,
                 buffer_width: coded.width.max(0) as u32,
                 buffer_height: coded.height.max(0) as u32,
