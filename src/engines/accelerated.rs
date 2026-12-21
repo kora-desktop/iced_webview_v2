@@ -663,6 +663,36 @@ impl AcceleratedSurface {
         }
         true
     }
+
+    /// Take RGBA `pixels` as [`Self::accept_frame`] takes the browser's buffer, into a texture of
+    /// their own.
+    #[cfg(test)]
+    pub fn accept_pixels(&self, pixels: &[u8], size: (u32, u32)) {
+        let gpu = self.gpu.lock().unwrap();
+        let gpu = gpu.as_ref().expect("drawn once, which attaches the GPU");
+        let texture = create_target(&gpu.device, size.0, size.1, gpu.target_format);
+        let mut pixels = pixels.to_vec();
+        if gpu.target_format.remove_srgb_suffix() == wgpu::TextureFormat::Bgra8Unorm {
+            pixels.chunks_mut(4).for_each(|pixel| pixel.swap(0, 2));
+        }
+        gpu.queue.write_texture(
+            texture.as_image_copy(),
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * size.0),
+                rows_per_image: Some(size.1),
+            },
+            texture.size(),
+        );
+        *self.target.lock().unwrap() = Some(Target {
+            texture: Arc::new(texture),
+            size,
+            format: gpu.target_format,
+        });
+        self.generation.store(next_generation(), Ordering::Relaxed);
+        self.frames.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// Our own copy of a frame, which outlives the browser's buffer.

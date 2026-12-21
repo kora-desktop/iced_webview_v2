@@ -191,7 +191,13 @@ impl ImageInfo {
     }
 
     fn blank(width: u32, height: u32) -> Self {
-        let pixels = vec![255; (width as usize * height as usize) * 4];
+        Self::filled(width, height, 0xFFFF_FFFF)
+    }
+
+    /// A frame of one ARGB `color`, for a view that has not painted yet.
+    fn filled(width: u32, height: u32, color: u32) -> Self {
+        let [a, r, g, b] = color.to_be_bytes();
+        let pixels = [r, g, b, a].repeat(width as usize * height as usize);
         let raw_pixels = Arc::new(pixels);
         Self {
             width,
