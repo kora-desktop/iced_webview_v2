@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
+use iced::border::Radius;
 use iced::mouse::{self, Interaction};
 use iced::wgpu;
 use iced::widget::shader;
@@ -20,6 +22,7 @@ pub struct WebViewShaderProgram<'a> {
     image_info: &'a ImageInfo,
     cursor: Interaction,
     detected_scale: Arc<AtomicU32>,
+    radius: Radius,
 }
 
 impl<'a> WebViewShaderProgram<'a> {
@@ -32,7 +35,14 @@ impl<'a> WebViewShaderProgram<'a> {
             image_info,
             cursor,
             detected_scale,
+            radius: Radius::default(),
         }
+    }
+
+    /// Rounds the page's corners.
+    pub fn radius(mut self, radius: Radius) -> Self {
+        self.radius = radius;
+        self
     }
 }
 
@@ -53,7 +63,12 @@ pub struct WebViewPrimitive {
     pub(crate) height: u32,
     pub(crate) pixel_format: PixelFormat,
     /// Shared atomic for auto-detecting display scale factor from the GPU viewport.
+    ///
+    /// Each view on screen has its own, so it also names the view: what the
+    /// pipeline holds for the view is kept under it, and freed with it.
     pub(crate) detected_scale: Arc<AtomicU32>,
+    /// How round the page's corners are, in logical pixels.
+    pub(crate) radius: Radius,
     /// Set when the frame is already a GPU texture, in which case `pixels` is
     /// empty and there is nothing to upload.
     #[cfg(feature = "cef")]
@@ -69,24 +84,37 @@ impl std::fmt::Debug for WebViewPrimitive {
     }
 }
 
+/// iced keeps one of these for every webview its renderers draw, so all that
+/// belongs to one page is in that view's [`ViewResources`].
 pub struct WebViewPipeline {
-    texture: wgpu::Texture,
-    texture_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
-    /// Holds the widget/texture size ratio the fragment shader anchors with.
-    layout_buffer: wgpu::Buffer,
-    /// Last ratio written, so a settled view stops touching the queue.
-    last_uv_scale: [f32; 2],
     bind_group_layout: wgpu::BindGroupLayout,
-    bind_group: wgpu::BindGroup,
     render_pipeline: wgpu::RenderPipeline,
-    texture_size: (u32, u32),
-    /// Current texture pixel format so we can recreate with the right format.
-    texture_format: wgpu::TextureFormat,
     /// Whether the render target is an sRGB format. CEF delivers sRGB display
     /// bytes; the uploaded texture's sRGB-ness MUST match the target's so the
     /// bytes reach the screen unchanged (see `to_wgpu_format`).
     target_is_srgb: bool,
+    /// The views drawn so far, by the address of their `detected_scale`.
+    views: HashMap<usize, ViewResources>,
+}
+
+/// What one view is drawn from.
+struct ViewResources {
+    /// Dead once the view and its last drawn frame are gone. Holding it also
+    /// keeps its address, the view's key, from being given to another view.
+    view: Weak<AtomicU32>,
+    /// The texture CPU frames are uploaded into; none until one comes.
+    texture: Option<wgpu::Texture>,
+    /// The shader's `Layout`: the widget's size and corners.
+    layout_buffer: wgpu::Buffer,
+    /// What `layout_buffer` holds, so a settled view stops touching the queue.
+    last_layout: [f32; 8],
+    /// Points at `texture`, or at the browser surface's own; none until the
+    /// view has a frame to show.
+    bind_group: Option<wgpu::BindGroup>,
+    texture_size: (u32, u32),
+    /// Current texture pixel format so we can recreate with the right format.
+    texture_format: wgpu::TextureFormat,
     /// Tracks the data pointer of the last uploaded pixel buffer.
     /// When the Arc points to the same allocation, the frame is unchanged
     /// and `write_texture()` can be skipped entirely.
@@ -98,58 +126,90 @@ pub struct WebViewPipeline {
     accel_generation: Option<u64>,
 }
 
-impl WebViewPipeline {
+impl ViewResources {
+    fn new(device: &wgpu::Device, view: &Arc<AtomicU32>) -> Self {
+        Self {
+            view: Arc::downgrade(view),
+            texture: None,
+            layout_buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("webview_layout"),
+                size: 32,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            last_layout: [0.0; 8],
+            bind_group: None,
+            texture_size: (0, 0),
+            texture_format: wgpu::TextureFormat::Rgba8Unorm,
+            last_pixels_ptr: 0,
+            #[cfg(feature = "cef")]
+            accel_generation: None,
+        }
+    }
+
     fn recreate_texture(
         &mut self,
         device: &wgpu::Device,
-        width: u32,
-        height: u32,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        (width, height): (u32, u32),
         format: wgpu::TextureFormat,
     ) {
-        let (texture, texture_view) = create_texture(device, width.max(1), height.max(1), format);
-
-        self.bind_group = make_bind_group(
+        let (texture, view) = create_texture(device, width, height, format);
+        self.bind_group = Some(make_bind_group(
             device,
-            &self.bind_group_layout,
-            &texture_view,
-            &self.sampler,
+            layout,
+            &view,
+            sampler,
             &self.layout_buffer,
-        );
-
-        self.texture = texture;
-        self.texture_view = texture_view;
+        ));
+        self.texture = Some(texture);
         self.texture_size = (width, height);
         self.texture_format = format;
+        // Nothing has been uploaded into it yet.
+        self.last_pixels_ptr = 0;
     }
 
-    /// Tell the shader how the texture maps onto the widget.
+    /// Tell the shader how large the widget is, and how round its corners.
     ///
-    /// The ratio is 1:1 whenever the page has caught up, which is the steady
-    /// state; it only departs from that for the frame or two after a resize,
-    /// where anchoring beats stretching.
     /// Returns whether the texture covers the widget, i.e. the page is being
     /// shown at the size it was rendered for.
-    fn set_anchor(&mut self, queue: &wgpu::Queue, bounds: &Rectangle, scale: f32) -> bool {
+    fn set_layout(
+        &mut self,
+        queue: &wgpu::Queue,
+        bounds: &Rectangle,
+        radius: Radius,
+        scale: f32,
+    ) -> bool {
         let (tex_w, tex_h) = self.texture_size;
         if tex_w == 0 || tex_h == 0 {
             return false;
         }
-        let bounds_w = (bounds.width * scale).round().max(1.0);
-        let bounds_h = (bounds.height * scale).round().max(1.0);
-        let uv_scale = [bounds_w / tex_w as f32, bounds_h / tex_h as f32];
+        let [width, height] = [bounds.width, bounds.height].map(|side| (side * scale).max(1.0));
 
         // Rounding between logical and physical pixels can leave the two a
         // pixel apart on a fractional scale, which is not a mismatch worth
         // reacting to.
-        let fits = uv_scale.iter().all(|s| (s - 1.0).abs() < 0.01);
+        let fits = [width / tex_w as f32, height / tex_h as f32]
+            .iter()
+            .all(|ratio| (ratio - 1.0).abs() < 0.01);
 
         // Writing every frame would queue a buffer copy per frame for a value
         // that almost never changes.
-        if uv_scale != self.last_uv_scale {
-            self.last_uv_scale = uv_scale;
-            let mut data = [0u8; 16];
-            data[0..4].copy_from_slice(&uv_scale[0].to_ne_bytes());
-            data[4..8].copy_from_slice(&uv_scale[1].to_ne_bytes());
+        let [top_left, top_right, bottom_right, bottom_left] = <[f32; 4]>::from(radius * scale);
+        let layout = [
+            width,
+            height,
+            0.0,
+            0.0,
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
+        ];
+        if layout != self.last_layout {
+            self.last_layout = layout;
+            let data: Vec<u8> = layout.iter().flat_map(|v| v.to_ne_bytes()).collect();
             queue.write_buffer(&self.layout_buffer, 0, &data);
         }
 
@@ -159,17 +219,24 @@ impl WebViewPipeline {
     /// Point the bind group at a texture we did not allocate.
     ///
     /// Used for GPU-delivered frames, where the texture belongs to the
-    /// browser surface rather than to this pipeline.
+    /// browser surface rather than to this view.
     #[cfg(feature = "cef")]
-    fn bind_external(&mut self, device: &wgpu::Device, texture: &wgpu::Texture) {
+    fn bind_external(
+        &mut self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        texture: &wgpu::Texture,
+    ) {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.bind_group = make_bind_group(
+        self.bind_group = Some(make_bind_group(
             device,
-            &self.bind_group_layout,
+            layout,
             &view,
-            &self.sampler,
+            sampler,
             &self.layout_buffer,
-        );
+        ));
+        self.texture = None;
         self.texture_size = (texture.width(), texture.height());
         self.texture_format = texture.format();
     }
@@ -251,6 +318,13 @@ fn create_texture(
 
 // -- Primitive ----------------------------------------------------------------
 
+impl WebViewPrimitive {
+    /// What the pipeline keeps this view's resources under.
+    fn view_key(&self) -> usize {
+        Arc::as_ptr(&self.detected_scale) as usize
+    }
+}
+
 impl shader::Primitive for WebViewPrimitive {
     type Pipeline = WebViewPipeline;
 
@@ -267,27 +341,32 @@ impl shader::Primitive for WebViewPrimitive {
         self.detected_scale
             .store(viewport.scale_factor().to_bits(), Ordering::Relaxed);
 
+        let WebViewPipeline {
+            sampler,
+            bind_group_layout,
+            target_is_srgb,
+            views,
+            ..
+        } = pipeline;
+        let view = views
+            .entry(self.view_key())
+            .or_insert_with(|| ViewResources::new(device, &self.detected_scale));
+        let format = to_wgpu_format(&self.pixel_format, *target_is_srgb);
+
         // A GPU-delivered frame is already in a texture: there is nothing to
         // upload, only a bind group to keep pointed at the right one. This is
         // also where the surface first learns which device to import into —
         // it has no other way to find out, and it drops frames until it does.
         #[cfg(feature = "cef")]
         if let Some(surface) = &self.accelerated {
-            surface.attach_gpu(
-                device,
-                queue,
-                to_wgpu_format(&self.pixel_format, pipeline.target_is_srgb),
-            );
+            surface.attach_gpu(device, queue, format);
 
             if let Some((texture, generation)) = surface.current() {
-                if pipeline.accel_generation != Some(generation) {
-                    pipeline.bind_external(device, &texture);
-                    pipeline.accel_generation = Some(generation);
-                    // Any CPU frame that follows must re-upload: the bind group
-                    // no longer points at this pipeline's own texture.
-                    pipeline.last_pixels_ptr = 0;
+                if view.accel_generation != Some(generation) {
+                    view.bind_external(device, bind_group_layout, sampler, &texture);
+                    view.accel_generation = Some(generation);
                 }
-                let fits = pipeline.set_anchor(queue, bounds, viewport.scale_factor());
+                let fits = view.set_layout(queue, bounds, self.radius, viewport.scale_factor());
                 if fits || surface.settle_deadline_passed() {
                     surface.mark_settled();
                 }
@@ -295,45 +374,46 @@ impl shader::Primitive for WebViewPrimitive {
             return;
         }
 
-        // Coming back from a GPU-delivered frame, the bind group is still
-        // pointed at the surface's texture, so it has to be aimed at this
-        // pipeline's own one again before anything is uploaded into it.
-        #[cfg(feature = "cef")]
-        if pipeline.accel_generation.take().is_some() {
-            pipeline.recreate_texture(
-                device,
-                self.width.max(1),
-                self.height.max(1),
-                to_wgpu_format(&self.pixel_format, pipeline.target_is_srgb),
-            );
-            pipeline.last_pixels_ptr = 0;
+        let expected_len = 4 * self.width as usize * self.height as usize;
+        if expected_len == 0 || self.pixels.len() != expected_len {
+            return;
         }
 
-        let needed_format = to_wgpu_format(&self.pixel_format, pipeline.target_is_srgb);
-        if (self.width, self.height) != pipeline.texture_size
-            || needed_format != pipeline.texture_format
+        #[cfg(feature = "cef")]
         {
-            pipeline.recreate_texture(device, self.width, self.height, needed_format);
-            // Force re-upload after texture recreation
-            pipeline.last_pixels_ptr = 0;
+            view.accel_generation = None;
+        }
+
+        // Coming back from a GPU-delivered frame there is no texture here: the
+        // bind group still points at the surface's.
+        if view.texture.is_none()
+            || (self.width, self.height) != view.texture_size
+            || format != view.texture_format
+        {
+            view.recreate_texture(
+                device,
+                bind_group_layout,
+                sampler,
+                (self.width, self.height),
+                format,
+            );
         }
 
         // Before the early-out below: the uniform starts zeroed, and a zero
         // ratio collapses every sample onto the top-left texel, so this has to
         // run on the CPU path too — not only when a frame is uploaded.
-        pipeline.set_anchor(queue, bounds, viewport.scale_factor());
+        view.set_layout(queue, bounds, self.radius, viewport.scale_factor());
 
         // Skip upload when the pixel buffer hasn't changed (same Arc allocation).
         let current_ptr = Arc::as_ptr(&self.pixels) as usize;
-        if current_ptr == pipeline.last_pixels_ptr {
+        if current_ptr == view.last_pixels_ptr {
             return;
         }
 
-        let expected_len = 4 * self.width as usize * self.height as usize;
-        if self.pixels.len() == expected_len && self.width > 0 && self.height > 0 {
+        if let Some(texture) = &view.texture {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
-                    texture: &pipeline.texture,
+                    texture,
                     mip_level: 0,
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
@@ -350,7 +430,7 @@ impl shader::Primitive for WebViewPrimitive {
                     depth_or_array_layers: 1,
                 },
             );
-            pipeline.last_pixels_ptr = current_ptr;
+            view.last_pixels_ptr = current_ptr;
         }
     }
 
@@ -371,8 +451,15 @@ impl shader::Primitive for WebViewPrimitive {
         {
             return true;
         }
+        let Some(bind_group) = pipeline
+            .views
+            .get(&self.view_key())
+            .and_then(|view| view.bind_group.as_ref())
+        else {
+            return true;
+        };
         render_pass.set_pipeline(&pipeline.render_pipeline);
-        render_pass.set_bind_group(0, &pipeline.bind_group, &[]);
+        render_pass.set_bind_group(0, bind_group, &[]);
         render_pass.draw(0..3, 0..1);
         true
     }
@@ -385,12 +472,6 @@ impl shader::Pipeline for WebViewPipeline {
         // Match the texture's sRGB-ness to the iced render target so CEF's sRGB
         // bytes reach the screen unchanged (see `to_wgpu_format`).
         let target_is_srgb = format.has_srgb_suffix();
-        let initial_tex_format = if target_is_srgb {
-            wgpu::TextureFormat::Rgba8UnormSrgb
-        } else {
-            wgpu::TextureFormat::Rgba8Unorm
-        };
-        let (texture, texture_view) = create_texture(device, 1, 1, initial_tex_format);
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("webview_sampler"),
@@ -431,22 +512,6 @@ impl shader::Pipeline for WebViewPipeline {
             ],
         });
 
-        // Starts at 1:1 — the widget and the page agree until a resize.
-        let layout_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("webview_layout"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let bind_group = make_bind_group(
-            device,
-            &bind_group_layout,
-            &texture_view,
-            &sampler,
-            &layout_buffer,
-        );
-
         let shader_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("webview_shader"),
             source: wgpu::ShaderSource::Wgsl(SHADER_SOURCE.into()),
@@ -472,7 +537,7 @@ impl shader::Pipeline for WebViewPipeline {
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(wgpu::BlendState::REPLACE),
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: Default::default(),
@@ -488,21 +553,20 @@ impl shader::Pipeline for WebViewPipeline {
         });
 
         Self {
-            texture,
-            texture_view,
             sampler,
             bind_group_layout,
-            bind_group,
             render_pipeline,
-            layout_buffer,
-            last_uv_scale: [0.0, 0.0],
-            texture_size: (1, 1),
-            texture_format: initial_tex_format,
             target_is_srgb,
-            last_pixels_ptr: 0,
-            #[cfg(feature = "cef")]
-            accel_generation: None,
+            views: HashMap::new(),
         }
+    }
+
+    /// Frees what closed views were drawn from.
+    ///
+    /// By the view's own life and not by what the last frame drew: this runs
+    /// after each window's frame, and a view may be in another window.
+    fn trim(&mut self) {
+        self.views.retain(|_, view| view.view.strong_count() > 0);
     }
 }
 
@@ -653,6 +717,7 @@ impl<'a> shader::Program<Action> for WebViewShaderProgram<'a> {
             height: self.image_info.image_height(),
             pixel_format: self.image_info.pixel_format().clone(),
             detected_scale: self.detected_scale.clone(),
+            radius: self.radius,
             #[cfg(feature = "cef")]
             accelerated: self.image_info.accelerated().cloned(),
         }
@@ -694,13 +759,30 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> VertexOutput {
 @group(0) @binding(0) var t_texture: texture_2d<f32>;
 @group(0) @binding(1) var t_sampler: sampler;
 
-struct Anchor {
-    // widget size / texture size, in physical pixels. 1.0 once the page has
-    // caught up with the widget, which is the steady state.
-    uv_scale: vec2<f32>,
-    _pad: vec2<f32>,
+struct Layout {
+    // The widget's size, in physical pixels.
+    size: vec2<f32>,
+    // Its corners, in physical pixels: top left, top right, bottom right, bottom left.
+    radii: vec4<f32>,
 };
-@group(0) @binding(2) var<uniform> anchor: Anchor;
+@group(0) @binding(2) var<uniform> page: Layout;
+
+// How much of the pixel at `at` lies inside the widget's rounded corners.
+fn coverage(at: vec2<f32>) -> f32 {
+    let half = page.size * 0.5;
+    let from_center = at - half;
+    let sides = select(page.radii.xw, page.radii.yz, from_center.x > 0.0);
+    let radius = select(sides.x, sides.y, from_center.y > 0.0);
+    if (radius <= 0.0) {
+        return 1.0;
+    }
+    let corner = abs(from_center) - half + radius;
+    // Only the corner's own square is cut; the straight edges stay whole.
+    if (min(corner.x, corner.y) <= 0.0) {
+        return 1.0;
+    }
+    return clamp(radius - length(corner) + 0.5, 0.0, 1.0);
+}
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -708,10 +790,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // the widget. While a resize settles the page is briefly a different size
     // than the widget, and scaling it to fit makes the whole view rubber-band
     // on every drag; anchoring keeps the content still.
-    let uv = in.uv * anchor.uv_scale;
+    // A widget that starts half a pixel in puts every sample on the line between
+    // two texels, where rounding doubles some columns and drops others. The
+    // bias settles it on the first, as the widget's bounds round up.
+    let size = vec2<f32>(textureDimensions(t_texture));
+    let at = in.uv * page.size;
+    let uv = (floor(at - 0.01) + 0.5) / size;
     // Sampled before the discard below, which would otherwise put the sample
     // in non-uniform control flow.
-    var color = textureSample(t_texture, t_sampler, uv);
+    let color = textureSample(t_texture, t_sampler, uv);
     // Past the edge of a frame rendered for a smaller view there is nothing
     // of the page to show yet, so show nothing and let whatever is behind the
     // widget through. Clamp-to-edge sampling used to fill that strip with the
@@ -720,11 +807,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // a window the compositor has throttled, is up to a second. A texel of
     // slack keeps the pixel of rounding between logical and physical sizes
     // from carving a line off the edge of a view that does fit.
-    let limit = vec2<f32>(1.0, 1.0) + 1.0 / vec2<f32>(textureDimensions(t_texture));
+    let limit = vec2<f32>(1.0, 1.0) + 1.0 / size;
     if (uv.x > limit.x || uv.y > limit.y) {
         discard;
     }
-    color.a = 1.0;
-    return color;
+    return vec4<f32>(color.rgb, 1.0) * coverage(at);
 }
 "#;
+
+#[cfg(test)]
+#[path = "shader_widget_tests.rs"]
+mod tests;

@@ -1964,9 +1964,10 @@ impl Cef {
             shared_texture_enabled: i32::from(accelerated_paint_enabled()),
             ..WindowInfo::default().set_as_windowless(0)
         };
+        let background = self.background_color.unwrap_or(0xFFFFFFFF);
         let browser_settings = BrowserSettings {
             windowless_frame_rate: 60,
-            background_color: self.background_color.unwrap_or(0xFFFFFFFF),
+            background_color: background,
             ..Default::default()
         };
 
@@ -2006,7 +2007,7 @@ impl Cef {
             url: String::new(),
             title: String::new(),
             cursor: Interaction::Idle,
-            last_frame: last_frame.unwrap_or_else(|| ImageInfo::blank(w, h)),
+            last_frame: last_frame.unwrap_or_else(|| ImageInfo::filled(w, h, background)),
             needs_render: true,
             size,
             last_click: None,

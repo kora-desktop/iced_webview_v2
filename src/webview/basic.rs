@@ -111,6 +111,9 @@ where
     /// How the view holds the keyboard; see [`WebView::keyboard`].
     #[cfg(any(feature = "servo", feature = "cef"))]
     keyboard: crate::webview::focus::Keyboard,
+    /// How round the page's corners are; see [`WebView::corner_radius`].
+    #[cfg(any(feature = "servo", feature = "cef"))]
+    corner_radius: iced::border::Radius,
 }
 
 impl<Engine: engines::Engine + Default, Message: Send + Clone + 'static> WebView<Engine, Message> {
@@ -178,6 +181,8 @@ impl<Engine: engines::Engine + Default, Message: Send + Clone + 'static> Default
             focus_ring: None,
             #[cfg(any(feature = "servo", feature = "cef"))]
             keyboard: crate::webview::focus::Keyboard::default(),
+            #[cfg(any(feature = "servo", feature = "cef"))]
+            corner_radius: iced::border::Radius::default(),
         }
     }
 }
@@ -206,6 +211,15 @@ impl<Engine: engines::Engine + Default, Message: Send + Clone + 'static> WebView
     #[must_use]
     pub fn keyboard(mut self, keyboard: crate::webview::focus::Keyboard) -> Self {
         self.keyboard = keyboard;
+        self
+    }
+
+    /// Round the page's corners, for a view that reaches the edge of a rounded
+    /// card: a container's clip cuts it only to a rectangle.
+    #[cfg(any(feature = "servo", feature = "cef"))]
+    #[must_use]
+    pub fn corner_radius(mut self, radius: impl Into<iced::border::Radius>) -> Self {
+        self.corner_radius = radius.into();
         self
     }
 
@@ -825,15 +839,17 @@ impl<Engine: engines::Engine + Default, Message: Send + Clone + 'static> WebView
             #[cfg(any(feature = "servo", feature = "cef"))]
             {
                 use crate::webview::shader_widget::WebViewShaderProgram;
-                let page: Element<'a, Action, T> =
-                    iced::widget::Shader::new(WebViewShaderProgram::new(
+                let page: Element<'a, Action, T> = iced::widget::Shader::new(
+                    WebViewShaderProgram::new(
                         self.engine.get_view(id),
                         self.engine.get_cursor(id),
                         self.detected_scale.clone(),
-                    ))
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .into();
+                    )
+                    .radius(self.corner_radius),
+                )
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into();
                 crate::webview::focus::KeyboardFrame::new(page, self.focus_ring, self.keyboard)
                     .into()
             }
