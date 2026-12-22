@@ -790,12 +790,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // the widget. While a resize settles the page is briefly a different size
     // than the widget, and scaling it to fit makes the whole view rubber-band
     // on every drag; anchoring keeps the content still.
-    // Each pixel shows one texel, by its centre: a widget that starts between
-    // two pixels would otherwise blur the page. The bias keeps one that starts
-    // on a half or a quarter from falling either way.
+    // A widget that starts half a pixel in puts every sample on the line between
+    // two texels, where rounding doubles some columns and drops others. The
+    // bias settles it on the first, as the widget's bounds round up.
     let size = vec2<f32>(textureDimensions(t_texture));
     let at = in.uv * page.size;
-    let uv = (floor(at + 0.03) + 0.5) / size;
+    let uv = (floor(at - 0.01) + 0.5) / size;
     // Sampled before the discard below, which would otherwise put the sample
     // in non-uniform control flow.
     let color = textureSample(t_texture, t_sampler, uv);

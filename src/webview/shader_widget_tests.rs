@@ -304,9 +304,10 @@ fn a_rounded_page_shows_what_is_behind_its_corners() {
     assert_eq!(window.at(0, bottom - 24), RED, "above the corner");
 }
 
-/// A panel centred in a window of odd width starts half a pixel in: its page stays sharp.
+/// A panel centred in a window of odd width starts half a pixel in: its page still shows every
+/// column once, from its first.
 #[test]
-fn a_page_between_two_pixels_is_not_blurred() {
+fn a_page_between_two_pixels_is_whole() {
     let sizes = [PANEL, Size::new(480.5, 400.2)];
     for (scale, off) in [(1.0, 0.5), (1.25, 0.2), (1.25, 0.6), (2.0, 0.25)] {
         for size in sizes {
@@ -317,15 +318,10 @@ fn a_page_between_two_pixels_is_not_blurred() {
             panel.paint(Frames::Cpu, physical(size, scale));
             let at = PANEL_AT + iced::Vector::new(off, off);
             window.draw_at(&main, Some((&panel, size)), at);
-            let left = (at.x * scale) as usize + 2;
+            let left = (at.x * scale).round() as usize;
             let y = (at.y * scale) as usize + 9;
-            let blue_first = window.at(left, y) == BLUE;
-            for x in 0..(size.width * scale) as usize - 4 {
-                let want = if blue_first == (x % 2 == 0) {
-                    BLUE
-                } else {
-                    [255; 4]
-                };
+            for x in 0..(size.width * scale) as usize - 1 {
+                let want = if x % 2 == 0 { BLUE } else { [255; 4] };
                 let got = window.at(left + x, y);
                 assert_eq!(got, want, "{size:?} {off} in at {scale}: column {x}");
             }
