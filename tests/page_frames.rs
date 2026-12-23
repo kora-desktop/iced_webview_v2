@@ -18,12 +18,15 @@ use iced_webview::{Action, Cef, PageType, WebView};
 /// The test server's port, set in the process that holds the browser.
 const PORT: &str = "PAGE_FRAMES_PORT";
 const LESS_MOTION: &str = "--force-prefers-reduced-motion";
+/// Set for the run on a computer that has no processor to spare.
+const BUSY: &str = "PAGE_FRAMES_BUSY";
 const GIF: &[u8] = include_bytes!("assets/moving.gif");
 const PICTURE: &[u8] = include_bytes!("assets/late.png");
 /// How long the server keeps the late picture.
 const LATE: Duration = Duration::from_millis(900);
 
 const STILL: &str = "<p>Dear reader,</p><p>nothing here moves.</p>";
+const RED: &str = "<div style='width:200px;height:200px;background:#da2324'></div>";
 const BOX: &str = "<style>div{width:80px;height:80px;background:#2563eb;\
     transition:transform .6s linear}.there{transform:translateX(200px)}\
     @media(prefers-reduced-motion:reduce){div{transition:none}}</style><div id=box></div>";
@@ -34,9 +37,9 @@ fn main() {
     }
     let less_motion = std::env::args().any(|arg| arg == LESS_MOTION);
     if std::env::var_os(PORT).is_none() {
-        for less_motion in [false, true] {
-            let home = std::env::temp_dir()
-                .join(format!("page-frames-{}-{less_motion}", std::process::id()));
+        for (less_motion, busy) in [(false, true), (false, false), (true, false)] {
+            let name = format!("page-frames-{}-{less_motion}-{busy}", std::process::id());
+            let home = std::env::temp_dir().join(name);
             std::fs::create_dir_all(&home).expect("a home for the browser");
             let port = TcpListener::bind("127.0.0.1:0")
                 .and_then(|listener| listener.local_addr())
@@ -61,13 +64,23 @@ fn main() {
             if less_motion {
                 run.arg(LESS_MOTION);
             }
+            if busy {
+                run.env(BUSY, "1");
+            }
             let passed = run.status().expect("the run starts").success();
             let _ = std::fs::remove_dir_all(&home);
-            assert!(passed, "failed with less_motion = {less_motion}");
+            assert!(
+                passed,
+                "failed with less_motion = {less_motion}, busy = {busy}"
+            );
         }
         return;
     }
 
+    if std::env::var_os(BUSY).is_some() {
+        every_page_shows_on_a_busy_computer();
+        return;
+    }
     let served = serve();
     let mut host = Host::new();
 
@@ -138,6 +151,23 @@ fn main() {
         "nothing is handed to a window that draws nothing"
     );
     assert!(seen.updates >= 12, "and it goes on where it is seen again");
+}
+
+/// The browser's turns end with work left when it hardly gets the processor, and it does not say so.
+fn every_page_shows_on_a_busy_computer() {
+    let threads = 4 * std::thread::available_parallelism().map_or(4, usize::from);
+    for _ in 0..threads {
+        std::thread::spawn(|| loop {
+            std::hint::spin_loop();
+        });
+    }
+    let mut host = Host::new();
+    for page in 1..=5 {
+        let began = Instant::now();
+        host.load(RED);
+        let shown = host.until_red();
+        println!("busy, page {page}: shown after {:?}", shown - began);
+    }
 }
 
 /// What a page asked for: updates draw the window, turns only let the browser work.
@@ -220,7 +250,8 @@ impl Host {
 
     /// When the middle of the late picture is first on screen.
     fn until_red(&mut self) -> Instant {
-        let until = Instant::now() + Duration::from_secs(10);
+        // A busy computer takes a while; a page left waiting never shows.
+        let until = Instant::now() + Duration::from_secs(60);
         while Instant::now() < until {
             self.step(until);
             let image = self.webview.current_image();

@@ -1936,8 +1936,7 @@ const FRAME_RATE: c_int = 60;
 /// One turn of the browser's message loop, on the thread that started it.
 pub(crate) fn work() {
     if CEF_INITIALIZED.load(Ordering::Relaxed) {
-        crate::clock::work_begins();
-        do_message_loop_work();
+        crate::clock::turn(do_message_loop_work);
     }
 }
 
