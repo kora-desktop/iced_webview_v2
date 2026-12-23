@@ -11,6 +11,7 @@ use rand::Rng;
 
 use super::accelerated::{AcceleratedSurface, DmabufFrame, GpuSurvey};
 use super::{ConsoleMessage, Engine, PageType, PixelFormat, ViewId};
+use crate::clock::PageClock;
 use crate::engines::EvalResult;
 use crate::ImageInfo;
 
@@ -268,6 +269,8 @@ struct SharedState {
     hold: Option<Hold>,
     /// Numbers each hold, so a late signal from an earlier page is ignored.
     holds: u64,
+    /// Told of everything `update()` has to take over.
+    clock: PageClock,
 }
 
 /// The page on screen, kept while the next one the host asked for loads.
@@ -351,6 +354,41 @@ impl Hold {
 }
 
 impl SharedState {
+    /// The page wants `url` opened outside this view.
+    fn ask_for(&mut self, url: String) {
+        self.popup_url = Some(url);
+        self.clock.tell();
+    }
+
+    /// Stops waiting for a frame at the new size once it is painted on the CPU path, or is late.
+    fn size_painted(&mut self) {
+        let late = (self.expect_until).is_none_or(|until| std::time::Instant::now() >= until);
+        if late || self.expected_pixels == Some(self.persistent_size) {
+            self.expected_pixels = None;
+            self.expect_until = None;
+        }
+    }
+
+    /// When the view must be looked at again, though the page may not have changed by then.
+    fn look_again(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        let soon = now + Self::ASK_AGAIN;
+        let surface = &self.accelerated;
+        let owed = accelerated_paint_enabled()
+            && surface.has_gpu()
+            && !surface.is_dead()
+            && (self.expected_pixels.is_some()
+                || surface.frame_count() == 0
+                || !(surface.is_settled() || surface.settle_deadline_passed()));
+        let hold = (self.hold.as_ref()).map(|hold| match hold.ready_at {
+            Some(ready) => soon.max(ready + Hold::NUDGE),
+            None => soon.max(hold.until),
+        });
+        owed.then_some(soon).into_iter().chain(hold).min()
+    }
+
+    /// How long to wait for a frame that is owed before asking for it again.
+    const ASK_AGAIN: std::time::Duration = std::time::Duration::from_millis(16);
+
     /// Start holding the page on screen until `url` is ready.
     fn hold_for(&mut self, url: String) {
         if !self.hold_on_navigation {
@@ -590,6 +628,12 @@ wrap_browser_process_handler! {
     struct OsrBrowserProcessHandler;
 
     impl BrowserProcessHandler {
+        // Asked from any thread, and for one turn each time.
+        fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+            let delay = u64::try_from(delay_ms).unwrap_or(0);
+            crate::clock::work_in(std::time::Duration::from_millis(delay));
+        }
+
         fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
             let Some(cmd) = command_line else { return };
             let paint = if accelerated_paint_enabled() { "gpu" } else { "cpu" };
@@ -979,6 +1023,7 @@ wrap_render_handler! {
             }
             shared.hold = None;
             shared.frame_buffer = Some((Arc::clone(&shared.persistent_buffer), w, h));
+            shared.clock.painted();
         }
 
         fn on_accelerated_paint(
@@ -1074,6 +1119,7 @@ wrap_render_handler! {
                 let mut shared = self.shared.borrow_mut();
                 shared.accelerated_size = (width, height);
                 shared.hold = None;
+                shared.clock.painted();
             }
         }
     }
@@ -1095,6 +1141,7 @@ wrap_display_handler! {
                 let mut shared = self.shared.borrow_mut();
                 shared.url = Some(url.to_string());
                 shared.url_changes.push(url.to_string());
+                shared.clock.tell();
             }
         }
 
@@ -1104,7 +1151,9 @@ wrap_display_handler! {
             title: Option<&CefString>,
         ) {
             if let Some(title) = title {
-                self.shared.borrow_mut().title = Some(title.to_string());
+                let mut shared = self.shared.borrow_mut();
+                shared.title = Some(title.to_string());
+                shared.clock.tell();
             }
         }
 
@@ -1125,9 +1174,12 @@ wrap_display_handler! {
                 if let Some(hold) = shared.hold.as_mut().filter(|h| h.is_signalled_by(&message)) {
                     hold.ready_at = Some(std::time::Instant::now());
                 }
+                shared.clock.tell();
                 return 1; // the host's console never sees it
             }
-            self.shared.borrow_mut().console_messages.push(ConsoleMessage {
+            let mut shared = self.shared.borrow_mut();
+            shared.clock.tell();
+            shared.console_messages.push(ConsoleMessage {
                 level: level.get_raw() as i32,
                 message,
                 source: source.map(|s| s.to_string()).unwrap_or_default(),
@@ -1143,7 +1195,9 @@ wrap_display_handler! {
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> c_int {
-            self.shared.borrow_mut().cursor_type = type_;
+            let mut shared = self.shared.borrow_mut();
+            shared.cursor_type = type_;
+            shared.clock.tell();
             0
         }
     }
@@ -1180,7 +1234,7 @@ wrap_life_span_handler! {
             // Single-document viewers opt out of navigating at all: hand the
             // URL to the host so it can open it externally.
             if self.shared.borrow().block_navigation {
-                self.shared.borrow_mut().popup_url = Some(url.to_string());
+                self.shared.borrow_mut().ask_for(url.to_string());
                 return 1;
             }
 
@@ -1202,7 +1256,7 @@ wrap_life_span_handler! {
                 }
                 // No frame to navigate — fall back to handing it to the host
                 // rather than silently dropping it.
-                None => self.shared.borrow_mut().popup_url = Some(url.to_string()),
+                None => self.shared.borrow_mut().ask_for(url.to_string()),
             }
             1 // the popup itself is cancelled; we handled the URL
         }
@@ -1223,7 +1277,9 @@ wrap_load_handler! {
             _can_go_forward: c_int,
         ) {
             if is_loading == 0 {
-                self.shared.borrow_mut().page_loaded = true;
+                let mut shared = self.shared.borrow_mut();
+                shared.page_loaded = true;
+                shared.clock.tell();
             } else {
                 // A new page: the frame kept for `recall` shows the old one.
                 let mut shared = self.shared.borrow_mut();
@@ -1299,6 +1355,7 @@ wrap_load_handler! {
                 if shared.hold.as_ref().is_some_and(|hold| hold.url == url) {
                     shared.hold = None;
                 }
+                shared.clock.tell();
             }
             log::warn!(
                 "iced_webview: load failed ({error_code:?}) for {}: {text}",
@@ -1317,7 +1374,9 @@ wrap_load_handler! {
             // the error page below replaces it first. The host may be waiting
             // for exactly that address.
             if frame.is_main() != 0 && !url.is_empty() {
-                self.shared.borrow_mut().url_changes.push(url.clone());
+                let mut shared = self.shared.borrow_mut();
+                shared.url_changes.push(url.clone());
+                shared.clock.tell();
             }
             // A failure the host expects, such as a sign-in's redirect to
             // `localhost`: it takes the view down on seeing the address, and an
@@ -1458,7 +1517,7 @@ wrap_request_handler! {
 
             // A real navigation (link click). Cancel it and hand the URL to
             // the host to open externally.
-            self.shared.borrow_mut().popup_url = Some(url);
+            self.shared.borrow_mut().ask_for(url);
             1 // non-zero cancels the navigation
         }
     }
@@ -1530,14 +1589,15 @@ wrap_client! {
                     let id = u32::try_from(args.int(0)).unwrap_or(0);
                     let ok = args.bool(1) != 0;
                     let value = CefString::from(&args.string(2)).to_string();
-                    self.shared
-                        .borrow_mut()
-                        .eval_results
-                        .push(EvalResult { id, value, ok });
+                    let mut shared = self.shared.borrow_mut();
+                    shared.eval_results.push(EvalResult { id, value, ok });
+                    shared.clock.tell();
                     1
                 }
                 ipc::FOCUS => {
-                    self.shared.borrow_mut().editable_focus = args.bool(0) != 0;
+                    let mut shared = self.shared.borrow_mut();
+                    shared.editable_focus = args.bool(0) != 0;
+                    shared.clock.tell();
                     1
                 }
                 _ => 0,
@@ -1781,6 +1841,10 @@ pub struct Cef {
     /// BCP-47 language for `Accept-Language`, or `None` for the CEF default.
     /// Process-wide, so it must be set before the first view is created.
     locale: Option<String>,
+    /// When the host is to call `update()`; see [`crate::clock`].
+    clock: PageClock,
+    /// Whether the views were told to paint once a second.
+    paints_slowly: bool,
 }
 
 impl Default for Cef {
@@ -1803,6 +1867,8 @@ impl Default for Cef {
             quiet_failures: None,
             private: false,
             locale: None,
+            clock: PageClock::default(),
+            paints_slowly: false,
         }
     }
 }
@@ -1864,6 +1930,17 @@ pub fn cef_subprocess_check() -> bool {
     ret >= 0
 }
 
+/// The most frames a page paints in a second.
+const FRAME_RATE: c_int = 60;
+
+/// One turn of the browser's message loop, on the thread that started it.
+pub(crate) fn work() {
+    if CEF_INITIALIZED.load(Ordering::Relaxed) {
+        crate::clock::work_begins();
+        do_message_loop_work();
+    }
+}
+
 impl Cef {
     /// Lazily run CEF global initialization on the *current* thread — the one
     /// that pumps the message loop (`update`) and makes all browser calls.
@@ -1882,6 +1959,18 @@ impl Cef {
         let (initialized, init_error) = ensure_cef_initialized();
         self.initialized = initialized;
         self.init_error = init_error.map(|s| s.to_string());
+    }
+
+    /// Has pages paint once a second while the window draws none of what they paint. Not
+    /// hidden, which would stop a page that has yet to load.
+    fn set_frame_rate(&mut self) {
+        let slow = self.clock.is_out_of_sight();
+        if std::mem::replace(&mut self.paints_slowly, slow) == slow {
+            return;
+        }
+        for host in self.views.iter().filter_map(|view| view.browser.host()) {
+            host.set_windowless_frame_rate(if slow { 1 } else { FRAME_RATE });
+        }
     }
 
     fn find_view(&self, id: ViewId) -> Option<&CefView> {
@@ -1937,8 +2026,11 @@ impl Cef {
             hold_on_navigation: self.hold_on_navigation,
             hold: None,
             holds: 0,
+            clock: self.clock.clone(),
         }));
 
+        // The first update hands the renderer the view's surface.
+        self.clock.tell();
         let render_handler = OsrRenderHandler::new(Rc::clone(&shared));
         let display_handler = OsrDisplayHandler::new(Rc::clone(&shared));
         let life_span_handler = OsrLifeSpanHandler::new(Rc::clone(&shared));
@@ -1966,7 +2058,7 @@ impl Cef {
         };
         let background = self.background_color.unwrap_or(0xFFFFFFFF);
         let browser_settings = BrowserSettings {
-            windowless_frame_rate: 60,
+            windowless_frame_rate: FRAME_RATE,
             background_color: background,
             ..Default::default()
         };
@@ -2046,6 +2138,10 @@ impl Engine for Cef {
         true
     }
 
+    fn page_clock(&self) -> Option<&PageClock> {
+        Some(&self.clock)
+    }
+
     fn owes_frame(&self) -> bool {
         self.views
             .iter()
@@ -2055,12 +2151,15 @@ impl Engine for Cef {
     fn update(&mut self) {
         // First use pumps init onto the pump thread (see `ensure_initialized`).
         self.ensure_initialized();
+        self.clock.update_begins();
         if !self.initialized {
             return;
         }
 
-        do_message_loop_work();
+        work();
 
+        let mut look_again = None;
+        let mut handed = false;
         for view in &mut self.views {
             let mut shared = view.shared.borrow_mut();
 
@@ -2080,6 +2179,8 @@ impl Engine for Cef {
                     // same `RefCell`.
                     needs_repaint = shared.wants_repaint();
                 }
+            } else {
+                shared.size_painted();
             }
 
             // A held-for page that is ready shows on its next frame, asked for
@@ -2127,12 +2228,14 @@ impl Engine for Cef {
                 view.last_frame =
                     ImageInfo::from_accelerated(Arc::clone(&shared.accelerated), w, h);
                 view.needs_render = false;
+                handed = true;
             }
 
             if let Some((pixels, w, h)) = shared.frame_buffer.take() {
                 let t0 = std::time::Instant::now();
                 view.last_frame = ImageInfo::from_arc(pixels, PixelFormat::Bgra, w, h);
                 view.needs_render = false;
+                handed = true;
                 let elapsed = t0.elapsed();
                 if elapsed.as_millis() > 2 {
                     log::debug!(
@@ -2153,7 +2256,18 @@ impl Engine for Cef {
             // A CPU frame is on show once handed over here, so the held page
             // gives way with it, not when the browser painted.
             view.showing_previous = shared.hold.is_some();
+            let again = shared.look_again(std::time::Instant::now());
+            look_again = look_again.into_iter().chain(again).min();
         }
+
+        self.clock.frames_taken();
+        if handed {
+            self.clock.handed();
+        }
+        if let Some(at) = look_again {
+            self.clock.look_at(at);
+        }
+        self.set_frame_rate();
     }
 
     fn render(&mut self, _size: Size<u32>) {
@@ -2190,7 +2304,7 @@ impl Engine for Cef {
             // Pump the message loop so CEF processes the close and
             // renderer subprocesses can terminate.
             for _ in 0..10 {
-                do_message_loop_work();
+                work();
             }
         }
     }
@@ -2213,7 +2327,7 @@ impl Engine for Cef {
             // Pump the message loop so CEF processes the close and
             // renderer subprocesses can terminate.
             for _ in 0..10 {
-                do_message_loop_work();
+                work();
             }
         }
     }
@@ -2823,7 +2937,7 @@ impl Drop for Cef {
         // when the process exits.
         if self.initialized {
             for _ in 0..10 {
-                do_message_loop_work();
+                work();
             }
         }
     }

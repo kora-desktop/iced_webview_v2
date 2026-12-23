@@ -8,6 +8,8 @@ use iced::wgpu;
 use iced::widget::shader;
 use iced::{keyboard, touch, Event, Point, Rectangle, Size};
 
+#[cfg(feature = "cef")]
+use crate::clock::PageClock;
 use crate::engines::PixelFormat;
 use crate::webview::basic::Action;
 use crate::webview::is_touch_release;
@@ -23,6 +25,8 @@ pub struct WebViewShaderProgram<'a> {
     cursor: Interaction,
     detected_scale: Arc<AtomicU32>,
     radius: Radius,
+    #[cfg(feature = "cef")]
+    clock: Option<PageClock>,
 }
 
 impl<'a> WebViewShaderProgram<'a> {
@@ -36,7 +40,16 @@ impl<'a> WebViewShaderProgram<'a> {
             cursor,
             detected_scale,
             radius: Radius::default(),
+            #[cfg(feature = "cef")]
+            clock: None,
         }
+    }
+
+    /// Tells `clock` when the window draws the page.
+    #[cfg(feature = "cef")]
+    pub(crate) fn clock(mut self, clock: Option<&PageClock>) -> Self {
+        self.clock = clock.cloned();
+        self
     }
 
     /// Rounds the page's corners.
@@ -69,6 +82,9 @@ pub struct WebViewPrimitive {
     pub(crate) detected_scale: Arc<AtomicU32>,
     /// How round the page's corners are, in logical pixels.
     pub(crate) radius: Radius,
+    /// Hears when the window draws the page.
+    #[cfg(feature = "cef")]
+    pub(crate) clock: Option<PageClock>,
     /// Set when the frame is already a GPU texture, in which case `pixels` is
     /// empty and there is nothing to upload.
     #[cfg(feature = "cef")]
@@ -338,8 +354,19 @@ impl shader::Primitive for WebViewPrimitive {
     ) {
         // Store the display scale factor so the WebView can pick it up
         // and inform the engine (e.g. CEF's device_scale_factor).
-        self.detected_scale
-            .store(viewport.scale_factor().to_bits(), Ordering::Relaxed);
+        let scale = viewport.scale_factor().to_bits();
+        let new_scale = self.detected_scale.swap(scale, Ordering::Relaxed) != scale;
+        #[cfg(feature = "cef")]
+        if let Some(clock) = &self.clock {
+            clock.drawn();
+            // The page is painted again for either, and the engine only learns of them here.
+            let new_gpu = (self.accelerated.as_ref()).is_some_and(|surface| !surface.has_gpu());
+            if new_scale || new_gpu {
+                clock.tell();
+            }
+        }
+        #[cfg(not(feature = "cef"))]
+        let _ = new_scale;
 
         let WebViewPipeline {
             sampler,
@@ -718,6 +745,8 @@ impl<'a> shader::Program<Action> for WebViewShaderProgram<'a> {
             pixel_format: self.image_info.pixel_format().clone(),
             detected_scale: self.detected_scale.clone(),
             radius: self.radius,
+            #[cfg(feature = "cef")]
+            clock: self.clock.clone(),
             #[cfg(feature = "cef")]
             accelerated: self.image_info.accelerated().cloned(),
         }
