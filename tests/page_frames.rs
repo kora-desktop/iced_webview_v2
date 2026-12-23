@@ -193,6 +193,10 @@ impl Host {
     /// Shows `body`, and lets it come to rest.
     fn load(&mut self, body: &str) {
         let page = format!("<!doctype html><html><body>{body}</body></html>");
+        // The page before goes first: it would go on moving beside this one.
+        self.act(Action::CloseCurrentView);
+        let open = self.webview.evaluate_javascript("0").is_some();
+        assert!(!open, "an earlier page is still open and would be counted");
         self.act(Action::CreateView(PageType::Html(page)));
         self.count(Duration::from_millis(if body.contains("late.png") {
             0
