@@ -6,6 +6,8 @@
 //!
 //! - The browser names the time of its next work. It is given a turn then, on the thread it was
 //!   started on, and the window is not drawn for that alone.
+//! - A turn ends after 10 ms, and the browser does not say when it left work behind. So each turn
+//!   is followed by another before long, until the browser has been quiet for a while.
 //! - A turn that changed what the host shows, or ends a wait the view set itself (a frame owed
 //!   after a resize), asks the host for one update.
 //! - A painted frame waits until the window has drawn the one before it, so a page never runs
@@ -21,6 +23,12 @@ use iced::{window, Task};
 
 /// How long a frame may wait to be drawn before its view counts as out of sight.
 const OUT_OF_SIGHT: Duration = Duration::from_secs(1);
+/// The longest between two turns of a busy browser: CEF's own external pump waits no longer.
+const NEXT_TURN: Duration = Duration::from_millis(33);
+/// How long the browser is busy for after it last asked for a turn or changed a page.
+const BUSY: Duration = Duration::from_secs(1);
+/// The longest between two turns of a quiet browser. One with nothing to do takes under 1 ms.
+const NEXT_QUIET_TURN: Duration = Duration::from_secs(1);
 
 /// One webview's place on the board. Clones are the same place.
 #[derive(Clone, Debug)]
@@ -40,8 +48,43 @@ impl Drop for Place {
 struct Board {
     /// When the browser asked for a turn. It is one browser for all views.
     work: BTreeSet<Instant>,
+    /// When it gets a turn though it did not ask, for the work the last one may have left.
+    follow_up: Option<Instant>,
+    /// When it last asked for a turn or changed a page.
+    busy: Option<Instant>,
     views: HashMap<u64, View>,
     running: bool,
+}
+
+impl Board {
+    /// When the browser next gets a turn.
+    fn work_at(&self) -> Option<Instant> {
+        self.work
+            .first()
+            .copied()
+            .into_iter()
+            .chain(self.follow_up)
+            .min()
+    }
+
+    /// A turn begins at `now`: what the browser asked for by then is about to be done.
+    fn turn_begins(&mut self, now: Instant) {
+        self.follow_up = None;
+        while self.work.first().is_some_and(|at| *at <= now) {
+            self.work.pop_first();
+            self.busy = Some(now);
+        }
+    }
+
+    /// A turn ended at `now`, perhaps with work left.
+    fn turn_ended(&mut self, now: Instant) {
+        let quiet = self
+            .busy
+            .map_or(BUSY, |busy| now.saturating_duration_since(busy));
+        // The longer it has been quiet, the longer the wait: 33 ms, then up to a second.
+        let over = quiet.saturating_sub(BUSY);
+        self.follow_up = Some(now + (NEXT_TURN + over).min(NEXT_QUIET_TURN));
+    }
 }
 
 /// What one webview waits for.
@@ -112,14 +155,13 @@ pub(crate) fn work_in(delay: Duration) {
     CHANGED.notify_all();
 }
 
-/// The browser's turn begins: what it asked for up to `now` is about to be done. Called before
-/// the turn, since the browser asks for the next one from inside it.
-pub(crate) fn work_begins() {
-    let now = Instant::now();
-    let mut board = board();
-    while board.work.first().is_some_and(|at| *at <= now) {
-        board.work.pop_first();
-    }
+/// Runs one of the browser's turns. What it asked for is taken off the board before the turn, since
+/// it asks for the next one from inside it.
+pub(crate) fn turn(browser: impl FnOnce()) {
+    board().turn_begins(Instant::now());
+    browser();
+    board().turn_ended(Instant::now());
+    CHANGED.notify_all();
 }
 
 fn change_view(id: u64, change: impl FnOnce(&mut View)) {
@@ -145,7 +187,7 @@ fn run() {
     let mut board = board();
     loop {
         let now = Instant::now();
-        let work = board.work.first().copied();
+        let work = board.work_at();
         let mut next: Option<Instant> = None;
         for view in board.views.values_mut() {
             let Some(at) = view.turn_at(work) else {
@@ -224,11 +266,13 @@ impl PageClock {
 
     /// There is something other than a frame for the host.
     pub(crate) fn tell(&self) {
+        board().busy = Some(Instant::now());
         self.change(|view| _ = view.news.get_or_insert_with(Instant::now));
     }
 
     /// The page painted.
     pub(crate) fn painted(&self) {
+        board().busy = Some(Instant::now());
         self.change(|view| _ = view.painted.get_or_insert_with(Instant::now));
     }
 
@@ -317,6 +361,42 @@ mod tests {
         let now = Instant::now();
         assert_eq!(view.turn_at(Some(now)), Some(now));
         assert!(!view.has_update(now));
+    }
+
+    #[test]
+    fn a_turn_the_browser_did_not_ask_for_follows_each_one() {
+        let start = Instant::now();
+        let mut board = Board::default();
+        board.work.insert(start);
+        board.turn_begins(start);
+        assert_eq!(board.work_at(), None);
+        board.turn_ended(start + SOON);
+        assert_eq!(board.work_at(), Some(start + SOON + NEXT_TURN));
+
+        // The browser may still ask for one sooner.
+        board.work.insert(start + 2 * SOON);
+        assert_eq!(board.work_at(), Some(start + 2 * SOON));
+    }
+
+    #[test]
+    fn a_quiet_browser_gets_a_turn_a_second_and_a_busy_one_thirty() {
+        let start = Instant::now();
+        let mut board = Board::default();
+        board.work.insert(start);
+        let mut now = start;
+        let mut turns = Vec::new();
+        while now < start + 20 * BUSY {
+            board.turn_begins(now);
+            board.turn_ended(now);
+            now = board.work_at().expect("another turn");
+            turns.push(now);
+        }
+        let between = |from: u32, to: u32| {
+            let of = start + from * BUSY..start + to * BUSY;
+            turns.iter().filter(|at| of.contains(at)).count()
+        };
+        assert!((29..=31).contains(&between(0, 1)), "{}", between(0, 1));
+        assert!((9..=11).contains(&between(10, 20)), "{}", between(10, 20));
     }
 
     #[test]
