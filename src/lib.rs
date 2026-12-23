@@ -28,6 +28,8 @@ use std::sync::Arc;
 
 use iced::widget::image;
 
+#[cfg(feature = "cef")]
+mod clock;
 /// Engine Trait and Engine implementations
 pub mod engines;
 pub use engines::{ConsoleMessage, Engine, PageType, PixelFormat, ViewId};

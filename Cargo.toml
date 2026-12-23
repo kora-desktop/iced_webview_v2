@@ -102,6 +102,12 @@ name = "embedded_webview"
 [[example]]
 name = "gpuinfo"
 
+# Starts a browser, which has to be the program's own first step.
+[[test]]
+name = "page_frames"
+harness = false
+required-features = ["cef"]
+
 [dev-dependencies]
 env_logger = "0.11"
 # Headless widget tests, from the same iced as the crate itself.

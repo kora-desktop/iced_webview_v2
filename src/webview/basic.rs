@@ -328,6 +328,24 @@ impl<Engine: engines::Engine + Default, Message: Send + Clone + 'static> WebView
         self.engine.take_eval_results(view_id)
     }
 
+    /// Draws the window only when the page has something to show.
+    ///
+    /// Run the task once the view is created. It lasts as long as the webview, lets the browser
+    /// work when the browser asks to, on `window`'s thread and without a message, and sends
+    /// [`Action::Update`] through [`Self::on_action`] when a frame, a title or an answer is there
+    /// for the host. A host that runs it pumps on no clock and on no window frame of its own.
+    #[cfg(feature = "cef")]
+    pub fn follow(&self, window: iced::window::Id) -> Task<Message> {
+        let (Some(clock), Some(mapper)) = (self.engine.page_clock(), self.action_mapper.clone())
+        else {
+            log::warn!("iced_webview: a page is only followed with on_action() set");
+            return Task::none();
+        };
+        clock.follow(window, crate::engines::cef_engine::work, move || {
+            mapper(Action::Update)
+        })
+    }
+
     /// Whether the engine is still owed a frame — resized, and not yet painted
     /// at its new size. [`Action::Update`] is what collects it: pump that on a
     /// clock while this holds, not only on the window's frames, which a
@@ -845,6 +863,7 @@ impl<Engine: engines::Engine + Default, Message: Send + Clone + 'static> WebView
                         self.engine.get_cursor(id),
                         self.detected_scale.clone(),
                     )
+                    .clock(self.engine.page_clock())
                     .radius(self.corner_radius),
                 )
                 .width(Length::Fill)
@@ -864,6 +883,15 @@ impl<Engine: engines::Engine + Default, Message: Send + Clone + 'static> WebView
                 )
                 .into()
             }
+        }
+    }
+
+    /// Says that the window drew the current frame, for a host that follows the page
+    /// ([`Self::follow`]) and draws [`Self::current_image`] itself. [`Self::view`] says so alone.
+    #[cfg(feature = "cef")]
+    pub fn page_drawn(&self) {
+        if let Some(clock) = self.engine.page_clock() {
+            clock.drawn();
         }
     }
 

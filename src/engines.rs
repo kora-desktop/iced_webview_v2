@@ -94,6 +94,12 @@ pub type ViewId = usize;
 pub trait Engine {
     /// Used to do work in the actual browser engine
     fn update(&mut self);
+    /// What tells the host when a page changed, for an engine whose pages do so by themselves.
+    #[cfg(feature = "cef")]
+    fn page_clock(&self) -> Option<&crate::clock::PageClock> {
+        None
+    }
+
     /// Whether a view is still owed a frame — resized, and not yet painted at
     /// its new size. Only [`Self::update`] collects it, so a host that pumps
     /// the engine less often than it redraws (on the window's frames, say,

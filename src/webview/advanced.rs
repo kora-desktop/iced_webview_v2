@@ -227,6 +227,24 @@ impl<Engine: engines::Engine + Default, Message: Send + Clone + 'static> WebView
         }
     }
 
+    /// Draws the window only when the page has something to show.
+    ///
+    /// Run the task once the view is created. It lasts as long as the webview, lets the browser
+    /// work when the browser asks to, on `window`'s thread and without a message, and sends
+    /// [`Action::UpdateAll`] through [`Self::on_action`] when a frame, a title or an answer is there
+    /// for the host. A host that runs it pumps on no clock and on no window frame of its own.
+    #[cfg(feature = "cef")]
+    pub fn follow(&self, window: iced::window::Id) -> Task<Message> {
+        let (Some(clock), Some(mapper)) = (self.engine.page_clock(), self.action_mapper.clone())
+        else {
+            log::warn!("iced_webview: a page is only followed with on_action() set");
+            return Task::none();
+        };
+        clock.follow(window, crate::engines::cef_engine::work, move || {
+            mapper(Action::UpdateAll)
+        })
+    }
+
     /// Subscribe to console messages (`console.log`/`warn`/`error`/…) emitted
     /// by pages in **any** view.
     ///
@@ -606,6 +624,8 @@ impl<Engine: engines::Engine + Default, Message: Send + Clone + 'static> WebView
                         .get(&id)
                         .cloned()
                         .unwrap_or_else(|| Arc::new(AtomicU32::new(0))),
+                    #[cfg(feature = "cef")]
+                    self.engine.page_clock().cloned(),
                 ))
                 .width(Length::Fill)
                 .height(Length::Fill)
@@ -634,6 +654,8 @@ struct AdvancedShaderProgram<'a> {
     image_info: &'a ImageInfo,
     cursor: Interaction,
     detected_scale: Arc<AtomicU32>,
+    #[cfg(feature = "cef")]
+    clock: Option<crate::clock::PageClock>,
 }
 
 #[cfg(any(feature = "servo", feature = "cef"))]
@@ -643,12 +665,15 @@ impl<'a> AdvancedShaderProgram<'a> {
         image_info: &'a ImageInfo,
         cursor: Interaction,
         detected_scale: Arc<AtomicU32>,
+        #[cfg(feature = "cef")] clock: Option<crate::clock::PageClock>,
     ) -> Self {
         Self {
             view_id,
             image_info,
             cursor,
             detected_scale,
+            #[cfg(feature = "cef")]
+            clock,
         }
     }
 }
@@ -756,6 +781,8 @@ impl<'a> shader::Program<Action> for AdvancedShaderProgram<'a> {
             pixel_format: self.image_info.pixel_format().clone(),
             detected_scale: self.detected_scale.clone(),
             radius: iced::border::Radius::default(),
+            #[cfg(feature = "cef")]
+            clock: self.clock.clone(),
             #[cfg(feature = "cef")]
             accelerated: self.image_info.accelerated().cloned(),
         }
