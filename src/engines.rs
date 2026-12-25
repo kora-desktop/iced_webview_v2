@@ -48,6 +48,10 @@ mod cef_dialog;
 #[cfg(feature = "cef")]
 pub mod cef_engine;
 
+/// The browser's files, read before it starts
+#[cfg(feature = "cef")]
+pub(crate) mod cef_files;
+
 /// Who owns a CEF profile, and clearing what a dead browser left in it
 #[cfg(feature = "cef")]
 mod cef_profile;

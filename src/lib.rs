@@ -50,7 +50,10 @@ pub use engines::litehtml::Litehtml;
 pub use engines::servo::Servo;
 
 #[cfg(feature = "cef")]
-pub use engines::cef_engine::{cef_subprocess_check, Cef};
+pub use engines::{
+    cef_engine::{cef_subprocess_check, Cef},
+    cef_files::read_browser_files,
+};
 
 pub(crate) mod util;
 
