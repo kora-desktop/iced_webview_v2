@@ -221,6 +221,7 @@ Blitz and litehtml are not full browsers — there's no JavaScript, and renderin
 ### CEF
 
 - **Multi-process mode** — CEF runs with standard multi-process architecture (renderer, GPU, utility subprocesses). On non-FHS systems (Guix, Nix), use an FHS-emulated container (`guix shell --container --emulate-fhs`) so subprocesses can find `.pak` resources, `icudtl.dat`, and shared libraries at standard paths. Call `cef_subprocess_check()` at the top of `main()`.
+- **First start** — the first view starts the browser on the thread that makes it, and from a cold drive that can take many seconds. Run the task of `read_browser_files()` first, and create the view once it is done: the files are then in memory, read on a thread of their own.
 - **Large runtime** — ships ~200-300 MB of Chromium binaries alongside your application.
 - **Not Rust-native** — C++ under the hood, Rust bindings via [cef-rs](https://github.com/tauri-apps/cef-rs).
 - **CEF binary download** — the `cef-dll-sys` build script downloads the CEF binary distribution at build time.
